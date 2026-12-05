@@ -21,8 +21,13 @@ def new_uuid():
 
 
 def type_row(label):
+    # 'Unit': 4 matches shapes exported from real iPhones (v2 without it fell back to Steps for RHR).
     return {'Bounded': True, 'Operator': 4, 'Property': 'Type', 'Removable': False,
-            'Values': {'Enumeration': {'Value': label, 'WFSerializationType': 'WFStringSubstitutableState'}}}
+            'Values': {'Enumeration': {'Value': label, 'WFSerializationType': 'WFStringSubstitutableState'}, 'Unit': 4}}
+
+
+LAST_3_DAYS = {'Bounded': True, 'Operator': 1001, 'Property': 'Start Date', 'Removable': True,
+               'Values': {'Number': '3', 'Unit': 16}}
 
 
 # NOTE (tested on Otis's iPhone 2026-12-05): Operator 1002 + Number 7/Unit 16 imports as
@@ -61,21 +66,23 @@ def token_string(parts):
     return {'Value': {'string': text, 'attachmentsByRange': atts}, 'WFSerializationType': 'WFTextTokenString'}
 
 
-u_rhr, u_rhr_val, u_steps, u_steps_val, u_steps_sum, u_steps_n, u_date, u_text = (new_uuid() for _ in range(8))
+u_rhr, u_rhr_val, u_rhr_type, u_steps, u_steps_val, u_steps_sum, u_steps_n, u_date, u_text = (new_uuid() for _ in range(9))
 
 # v2 (2026-12-05): v1 copied 0s on Otis's iPhone. v2 uses the common community pattern
 # (Find -> Get Details Value -> Calculate Statistics Sum, no Group By) and adds a
 # debug tail after "||" so a failed run shows what Health returned.
 actions = [
     action('is.workflow.actions.comment', {
-        'WFCommentActionText': "Big OH Tracker v2: copies resting heart rate and today's steps from Apple Health "
+        'WFCommentActionText': "Big OH Tracker v3: copies resting heart rate and today's steps from Apple Health "
                                "(Garmin Connect syncs there). Then open Big OH > Body > Get today's Garmin / Health data."}),
     action('is.workflow.actions.filter.health.quantity', {
-        'UUID': u_rhr, 'WFContentItemFilter': content_filter([type_row('Resting Heart Rate')]),
+        'UUID': u_rhr, 'WFContentItemFilter': content_filter([type_row('Resting Heart Rate'), LAST_3_DAYS]),
         'WFContentItemSortProperty': 'Start Date', 'WFContentItemSortOrder': 'Latest First',
         'WFContentItemLimitEnabled': True, 'WFContentItemLimitNumber': 1}),
     action('is.workflow.actions.properties.health.quantity', {
         'UUID': u_rhr_val, 'WFContentItemPropertyName': 'Value', 'WFInput': attachment(output_ref('Health Samples', u_rhr))}),
+    action('is.workflow.actions.properties.health.quantity', {
+        'UUID': u_rhr_type, 'WFContentItemPropertyName': 'Type', 'WFInput': attachment(output_ref('Health Samples', u_rhr))}),
     action('is.workflow.actions.filter.health.quantity', {
         'UUID': u_steps, 'WFContentItemFilter': content_filter([type_row('Steps'), TODAY_ROW])}),
     action('is.workflow.actions.properties.health.quantity', {
@@ -93,6 +100,7 @@ actions = [
             ' rhr=', output_ref('Value', u_rhr_val),
             ' steps=', output_ref('Statistics', u_steps_sum),
             ' || check: stepsamples ', output_ref('Count', u_steps_n),
+            ' / rhrtype ', output_ref('Type', u_rhr_type),
             ' / heart ', output_ref('Health Samples', u_rhr)])}),
     action('is.workflow.actions.setclipboard', {'UUID': new_uuid(), 'WFInput': attachment(output_ref('Text', u_text))}),
     action('is.workflow.actions.notification', {
@@ -106,12 +114,12 @@ workflow = {
     'WFWorkflowClientVersion': '2700.0.4', 'WFWorkflowClientRelease': '26A0000a',
     'WFWorkflowMinimumClientVersion': 900, 'WFWorkflowMinimumClientVersionString': '900',
     'WFWorkflowIcon': {'WFWorkflowIconGlyphNumber': 61440, 'WFWorkflowIconStartColor': 4292093695},
-    'WFWorkflowName': 'Big OH Health 2', 'WFWorkflowHasOutputFallback': False, 'WFWorkflowImportQuestions': [],
+    'WFWorkflowName': 'Big OH Health 3', 'WFWorkflowHasOutputFallback': False, 'WFWorkflowImportQuestions': [],
     'WFWorkflowInputContentItemClasses': [], 'WFWorkflowOutputContentItemClasses': [], 'WFWorkflowTypes': [],
 }
 
-with open(outdir + '/Big OH Health 2.xml', 'wb') as f:
+with open(outdir + '/Big OH Health 3.xml', 'wb') as f:
     plistlib.dump(workflow, f, fmt=plistlib.FMT_XML)
-with open(outdir + '/Big OH Health 2-unsigned.shortcut', 'wb') as f:
+with open(outdir + '/Big OH Health 3-unsigned.shortcut', 'wb') as f:
     plistlib.dump(workflow, f, fmt=plistlib.FMT_BINARY)
 print('built', outdir)

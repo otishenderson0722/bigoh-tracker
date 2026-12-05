@@ -320,6 +320,10 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('When the Shortcut finds nothing, the app shows what it copied (for a screenshot)', await page.isVisible('#sheet >> text=stepsamples 0'));
   const p4 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 rhr=52 steps=335 || check: stepsamples 40 / heart 52 count/min'));
   check('Reads the new Shortcut line and ignores the check part', JSON.stringify(p4) === '{"date":"2026-12-05","rhr":52,"steps":335}', p4);
+  const p5 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 rhr=35 steps=609 || check: stepsamples 18 / rhrtype Steps / heart 35'));
+  check('Drops rhr when the Shortcut grabbed a non heart rate sample', JSON.stringify(p5) === '{"date":"2026-12-05","steps":609}', p5);
+  const p6 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 rhr=52 steps=609 || check: stepsamples 18 / rhrtype Resting Heart Rate / heart 52'));
+  check('Keeps rhr when the sample type is resting heart rate', JSON.stringify(p6) === '{"date":"2026-12-05","rhr":52,"steps":609}', p6);
   check('With nothing to import it shows a paste box and help', await page.isVisible('#healthTxt'));
   await page.fill('#healthTxt', 'BIGOH weight=267.5 lb');
   await page.click('[data-act=healthPaste]');

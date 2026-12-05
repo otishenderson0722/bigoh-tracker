@@ -1333,6 +1333,7 @@ function persistSplitInputs() {
 function parseHealthText(txt) {
   txt = String(txt || '');
   if (!/BIGOH/i.test(txt)) return null;
+  const typeM = txt.match(/rhrtype\s+([^\/|]*)/i);
   txt = txt.split('||')[0];
   const out = {};
   const dm = txt.match(/date\s*=\s*(\d{4})-(\d{1,2})-(\d{1,2})/i);
@@ -1354,6 +1355,7 @@ function parseHealthText(txt) {
     if (v < ok[0] || v > ok[1]) continue; // ignore impossible numbers (wrong Health type)
     out[key] = v;
   }
+  if (typeM && !/heart/i.test(typeM[1])) delete out.rhr; // Shortcut found a non heart rate sample
   return out;
 }
 function applyHealth(d) {
@@ -1367,7 +1369,7 @@ function applyHealth(d) {
   toast('Imported ' + got.map(x => names[x]).join(', ') + (k === todayKey() ? '' : ' for ' + shortDate(k)));
   return got.length;
 }
-const SHORTCUT_NAME = 'Big OH Health 2';
+const SHORTCUT_NAME = 'Big OH Health 3';
 let healthPending = false; // we sent Otis to the Shortcut and are waiting for him to come back
 async function readClip() {
   try { if (navigator.clipboard && navigator.clipboard.readText) return await navigator.clipboard.readText(); } catch (e) {}
