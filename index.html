@@ -294,6 +294,51 @@ function amountLabel(e) {
   return a + ' × ' + base.label;
 }
 
+// ⚠️ over a max, ⬇ under a min once the day is mostly done (after 6 pm or a past day)
+function nutStatus(n, val, k) {
+  const g = num(S.settings.goals[n.k]); if (!g) return '';
+  if (n.goal === 'max' && val > g) return 'over';
+  if (n.goal === 'target' && val > g * 1.15) return 'over';
+  const late = k < todayKey() || new Date().getHours() >= 18;
+  if ((n.goal === 'min' || n.goal === 'target') && late && val < g * 0.8) return 'low';
+  return '';
+}
+function nutFlag(n, val, k) { const st = nutStatus(n, val, k); return st === 'over' ? ' <span class="bad">▲</span>' : st === 'low' ? ' <span class="warn">▼</span>' : ''; }
+function nutBreakdown(nk) {
+  const k = UI.date, list = S.foods[k] || [], tot = dayTotals(k), g = S.settings.goals;
+  if (!nk) {
+    const rows = NUTS.map(n => {
+      const st = nutStatus(n, tot[n.k], k);
+      const top = list.map(e => [e, entryTotals(e)[n.k]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1])[0];
+      return `<div class="item" data-act="nutBreak" data-k="${n.k}"><div class="grow"><div class="name">${n.label} ${st === 'over' ? '<span class="bad">▲ high</span>' : st === 'low' ? '<span class="warn">▼ low</span>' : '<span class="good">✓</span>'}</div>
+        <div class="muted small">${fmt(tot[n.k], n.k)}${n.unit} of ${fmt(num(g[n.k]), n.k)}${n.unit}${top ? ` · most from ${esc(top[0].name)} (${fmt(top[1], n.k)}${n.unit})` : ''}</div></div><div class="muted">›</div></div>`;
+    }).join('');
+    return `<div class="sheethead"><h2 style="margin:0">📊 Today at a glance</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+      <div class="muted small">▲ = over your goal, ▼ = low (shows after 6 pm). Tap a line to see every food.</div>${rows}`;
+  }
+  const n = NUTS.find(x => x.k === nk), goal = num(g[nk]), val = tot[nk], st = nutStatus(n, val, k);
+  const items = list.map(e => ({ e, v: entryTotals(e)[nk] })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  const diff = goal - val;
+  const line = !goal ? '' : n.goal === 'max' || n.goal === 'target'
+    ? (diff < 0 ? `<span class="bad"><b>${fmt(-diff, nk)}${n.unit} over</b></span> your goal of ${fmt(goal, nk)}${n.unit}` : `${fmt(diff, nk)}${n.unit} left of ${fmt(goal, nk)}${n.unit}`)
+    : (diff > 0 ? `<span class="${st === 'low' ? 'warn' : ''}"><b>${fmt(diff, nk)}${n.unit} to go</b></span> to reach ${fmt(goal, nk)}${n.unit}` : `<span class="good"><b>Goal reached</b></span> (${fmt(goal, nk)}${n.unit})`);
+  let h = `<div class="sheethead"><h2 style="margin:0">${n.label} today</h2><div class="row"><button class="ghost" data-act="nutBreak" data-k="">‹ All</button><button class="ghost" data-act="closeSheet">Close</button></div></div>
+    <div class="bigcal">${fmt(val, nk)}<span class="muted small"> ${n.unit || 'cal'}</span></div><div>${line}</div>${goalBar(n, val)}
+    <h3 style="margin-top:14px">Where it came from</h3>`;
+  h += items.length ? items.map(({ e, v }) => `<div class="item" data-act="nutEdit" data-id="${e.id}"><div class="grow"><div class="name">${esc(e.name)}</div><div class="muted small">${esc(e.meal)} · ${esc(amountLabel(e))}</div>
+      <div class="bar"><i class="${st === 'over' ? 'over' : ''}" style="width:${val ? v / val * 100 : 0}%"></i></div></div>
+      <div class="right small"><b>${fmt(v, nk)}${n.unit}</b><br><span class="muted">${val ? r0(v / val * 100) : 0}%</span></div></div>`).join('')
+    : '<div class="muted small">No food today has any ' + n.label.toLowerCase() + '.</div>';
+  if (st === 'over' && items[0]) h += `<div class="banner" style="margin-top:10px">Biggest source: <b>${esc(items[0].e.name)}</b> (${r0(items[0].v / val * 100)}% of today). A smaller amount or a lower ${n.label.toLowerCase()} swap would help most.</div>`;
+  if ((n.goal === 'min' || (n.goal === 'target' && diff > 0)) && diff > 0) {
+    const seen = new Set(list.map(e => (e.name || '').toLowerCase()));
+    const ideas = S.recents.concat(S.favorites).filter(f => !isBlankFood(f) && !seen.has((f.name || '').toLowerCase()))
+      .map(f => ({ f, v: entryTotals(f)[nk], c: entryTotals(f).cal })).filter(x => x.v > 0)
+      .sort((a, b) => (b.v / Math.max(b.c, 1)) - (a.v / Math.max(a.c, 1))).filter((x, i, arr) => arr.findIndex(y => y.f.name === x.f.name) === i).slice(0, 4);
+    if (ideas.length) h += `<h3 style="margin-top:14px">Foods you’ve logged before that are good for ${n.label.toLowerCase()}</h3>` + ideas.map(x => `<div class="item"><div class="grow"><div class="name">${esc(x.f.name)}</div><div class="muted small">${esc(amountLabel(x.f))}</div></div><div class="right small"><b>${fmt(x.v, nk)}${n.unit}</b><br><span class="muted">${r0(x.c)} cal</span></div></div>`).join('');
+  }
+  return h;
+}
 function goalBar(n, val) {
   const g = num(S.settings.goals[n.k]);
   if (!g) return '<div class="bar"><i style="width:0"></i></div>';
@@ -325,7 +370,8 @@ function renderFood() {
     <div class="right"><div class="muted small">Goal ${r0(num(g.cal))}</div><div class="${left < 0 ? 'bad' : 'good'}" style="font-size:20px;font-weight:600">${left < 0 ? r0(-left) + ' over' : r0(left) + ' left'}</div></div></div>
     ${goalBar(NUTS[0], tot.cal)}
     <div class="spacer"></div>
-    <div class="grid3">${NUTS.slice(1).map(n => `<div class="nut"><div class="muted">${n.label}</div><b>${fmt(tot[n.k], n.k)}</b><span class="muted">/${fmt(num(g[n.k]), n.k)}${n.unit}</span>${goalBar(n, tot[n.k])}</div>`).join('')}</div>
+    <div class="grid3">${NUTS.slice(1).map(n => `<div class="nut" data-act="nutBreak" data-k="${n.k}" style="cursor:pointer"><div class="muted">${n.label}${nutFlag(n, tot[n.k], k)}</div><b>${fmt(tot[n.k], n.k)}</b><span class="muted">/${fmt(num(g[n.k]), n.k)}${n.unit}</span>${goalBar(n, tot[n.k])}</div>`).join('')}</div>
+    ${list.length ? '<div class="spacer"></div><button data-act="nutBreak" data-k="">📊 What’s high or low today? (tap any number too)</button>' : ''}
   </div>
   <div class="grid2" style="margin-bottom:12px">
     <button class="primary big" data-act="addFood">＋ Add food</button>
@@ -1197,7 +1243,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 water';
+const APP_VERSION = '2026-12-05 nutrient-check';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1674,6 +1720,8 @@ const actions = {
   },
 
   // food extras
+  nutBreak: (el) => openSheet(nutBreakdown(el.dataset.k)),
+  nutEdit: (el) => { const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id); if (e) openConfirm(e, e.id); },
   waterSet: () => { const k = UI.date; const v = prompt('Total water today (oz)', r0(num(S.water[k]))); if (v == null || v.trim() === '' || !(num(v) >= 0)) return; S.water[k] = num(v); if (!S.water[k]) delete S.water[k]; save(); render(); },
   water: (el) => { const k = UI.date; S.water[k] = Math.max(0, num(S.water[k]) + +el.dataset.n); if (!S.water[k]) delete S.water[k]; save(); render(); },
   copyDay: () => {

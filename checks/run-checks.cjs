@@ -392,6 +392,23 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('#quickCard [data-act=quickDel] >> nth=1');
   check('Tapping a quick set removes it', await page.isVisible('#quickCard >> text=20 reps today'));
 
+  // 18d. Which foods made a nutrient high
+  await page.evaluate(() => { const B = window.__bigoh; const per = (c, na) => ({ cal: c, protein: 1, carbs: 1, fat: 1, fiber: 0, sugar: 0, sodium: na });
+    B.S.foods['2001-03-01'] = [
+      { id: 'n1', name: 'Soup', meal: 'Lunch', bases: [{ label: 'serving', per: per(200, 1800) }], baseIdx: 0, amount: 1 },
+      { id: 'n2', name: 'Chips', meal: 'Snacks', bases: [{ label: 'serving', per: per(150, 600) }], baseIdx: 0, amount: 1 },
+      { id: 'n3', name: 'Apple', meal: 'Snacks', bases: [{ label: 'serving', per: per(95, 2) }], baseIdx: 0, amount: 1 }];
+    B.UI.date = '2001-03-01'; B.UI.tab = 'food'; B.render(); });
+  check('Sodium shows as over goal on the Food tab', await page.isVisible('[data-act=nutBreak][data-k=sodium] .bad'));
+  await page.click('[data-act=nutBreak][data-k=sodium]');
+  const nb = await page.$$eval('#sheet [data-act=nutEdit] .name', els => els.map(e => e.textContent));
+  check('Tapping sodium lists foods biggest first', nb.join(',') === 'Soup,Chips,Apple', nb);
+  check('It says how much over and names the biggest source', await page.isVisible('#sheet >> text=102mg over') && await page.isVisible('#sheet >> text=Biggest source'));
+  await page.click('#sheet [data-act=nutBreak][data-k=""]');
+  check('Overview lists every nutrient with its top food', (await page.$$('#sheet [data-act=nutBreak][data-k]')).length >= 7 && await page.isVisible('#sheet >> text=most from Soup'));
+  await page.click('[data-act=closeSheet]');
+  await page.evaluate(() => { const B = window.__bigoh; B.S.foods['2001-03-01'] = []; B.UI.date = B.UI.date.slice(0, 0) || new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10); B.render(); });
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));
