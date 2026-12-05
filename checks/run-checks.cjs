@@ -201,6 +201,22 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('.item >> text=Chicken, breast, meat only, cooked, roasted');
   await page.click('[data-act=deleteEntry]');
 
+  // 14a3. Typing a plain food name in "Type it in" offers built-in matches that fill the numbers
+  const sBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.click('text=✏️ Type it in');
+  await page.fill('#fName', 'chicken breast'); await page.dispatchEvent('#fName', 'input');
+  await page.waitForSelector('#fSugg .item', { timeout: 5000 }).catch(() => {});
+  check('Typing "chicken breast" by hand suggests built-in matches', (await page.$$eval('#fSugg .item', els => els.length)) > 0);
+  await page.click('#fSugg .item .name:text-is("Chicken, breast, meat only, cooked, roasted")');
+  await page.fill('#fAmt', '144'); await page.dispatchEvent('#fAmt', 'input');
+  check('The no-numbers warning goes away', !(await page.isVisible('text=This food has no nutrition numbers yet')));
+  await page.click('[data-act=saveFood]');
+  const sAfter = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  check('Picking the match logs 144 g with real numbers (+238 cal)', Math.round(sAfter - sBefore) === 238, sAfter - sBefore);
+  await page.click('.item >> text=Chicken, breast, meat only, cooked, roasted');
+  await page.click('[data-act=deleteEntry]');
+
   // 14b. Typed-in food, then switch to grams with the kitchen scale
   const oBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
   await page.click('[data-act=addFood] >> nth=0');

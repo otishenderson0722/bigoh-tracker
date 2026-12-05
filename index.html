@@ -422,13 +422,28 @@ function basicFood(b) {
   const perOz = Object.fromEntries(NUTS.map(n => [n.k, Math.round(num(per100[n.k]) * 0.2835 * 10) / 10]));
   return { name: b[0], brand: '', barcode: '', bases: [{ label: 'g', per: perG }, { label: 'oz (28 g)', per: perOz }], baseIdx: 0, amount: 100, servingGrams: 28.35 };
 }
+function basicSearch(q, n) {
+  const words = String(q).toLowerCase().split(/[\s,]+/).filter(Boolean);
+  if (!BASIC || !words.length) return [];
+  const hits = BASIC.filter(b => words.every(w => b.lc.includes(w)));
+  const score = (b) => (b.lc.startsWith(words[0]) ? 0 : 100) + (/\braw\b/.test(b.lc) ? 0 : /\bcooked|roasted|grilled|baked|boiled\b/.test(b.lc) ? 5 : 20) + b.lc.length / 10;
+  return hits.sort((a, b) => score(a) - score(b)).slice(0, n);
+}
+let lastSugg = [];
+async function showNameSuggestions() {
+  const box = $('#fSugg'); if (!box) return;
+  const q = $('#fName').value.trim();
+  if (q.length < 3 || !isBlankFood(draft.food)) { box.innerHTML = ''; return; }
+  try { await loadBasic(); } catch (e) { return; }
+  if (!$('#fSugg') || $('#fName').value.trim() !== q) return;
+  lastSugg = basicSearch(q, 6);
+  box.innerHTML = lastSugg.length ? `<div class="banner" style="margin-top:8px">👇 Tap a match and the numbers fill in for you</div>` + lastSugg.map((b, i) => `<div class="item" data-act="useSugg" data-i="${i}">
+    <div class="grow"><div class="name">${esc(b[0])}</div><div class="muted small">per 100 g: ${r0(b[1])} cal · ${r1(b[2])} g protein</div></div></div>`).join('') : '';
+}
 async function showBasicResults(q) {
   try { await loadBasic(); } catch (e) { if ($('#basicList')) $('#basicList').textContent = 'Could not load the built-in list.'; return; }
   const box = $('#basicList'); if (!box || ($('#q') && $('#q').value.trim().toLowerCase() !== q)) return;
-  const words = q.split(/[\s,]+/).filter(Boolean);
-  const hits = BASIC.filter(b => words.every(w => b.lc.includes(w)));
-  const score = (b) => (b.lc.startsWith(words[0]) ? 0 : 100) + (/\braw\b/.test(b.lc) ? 0 : /\bcooked|roasted|grilled|baked|boiled\b/.test(b.lc) ? 5 : 20) + b.lc.length / 10;
-  lastBasic = hits.sort((a, b) => score(a) - score(b)).slice(0, 25);
+  lastBasic = basicSearch(q, 25);
   box.classList.remove('muted', 'small');
   box.innerHTML = lastBasic.length ? lastBasic.map((b, i) => `<div class="item" data-act="pickFood" data-src="basic" data-i="${i}">
     <div class="grow"><div class="name">${esc(b[0])}</div><div class="muted small">per 100 g: ${r0(b[1])} cal · ${r1(b[2])} g protein</div></div></div>`).join('')
@@ -516,7 +531,7 @@ function openConfirm(food, entryId) {
   const toRecipe = addTarget === 'recipe' && !entryId;
   openSheet(`<div class="sheethead"><h2 style="margin:0">${toRecipe ? 'Add ingredient' : entryId ? 'Edit food' : 'Add food'}</h2><button class="ghost" data-act="${toRecipe ? 'backToRecipe' : 'closeSheet'}">${toRecipe ? '‹ Back to recipe' : 'Close'}</button></div>
     ${f.missing ? '<div class="banner">This product has no nutrition info in the free database. Please type the numbers from the label below.</div>' : ''}
-    <label>Food name</label><input id="fName" value="${esc(f.name)}" placeholder="e.g. Greek yogurt">
+    <label>Food name</label><input id="fName" value="${esc(f.name)}" placeholder="e.g. Greek yogurt"><div id="fSugg"></div>
     <div class="grid2">
       <div><label>How much</label><input id="fAmt" type="number" inputmode="decimal" step="any" value="${esc(f.amount)}"></div>
       <div><label>Measured in</label><select id="fBase">${f.bases.map((b, i) => `<option value="${i}" ${i === f.baseIdx ? 'selected' : ''}>${b.label === 'g' ? 'grams' : esc(b.label)}</option>`).join('')}</select></div>
@@ -541,7 +556,8 @@ function openConfirm(food, entryId) {
     $('#fAmt').value = v; upd();
   });
   $('#fMeal').addEventListener('change', () => { if (!entryId && !toRecipe) $('[data-act=saveFood]').textContent = 'Add to ' + $('#fMeal').value; });
-  renderPerFields(); renderDraftTotal();
+  $('#fName').addEventListener('input', showNameSuggestions);
+  renderPerFields(); renderDraftTotal(); showNameSuggestions();
 }
 function renderPerFields() {
   const f = draft.food; const b = f.bases[f.baseIdx];
@@ -958,7 +974,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 food-fix';
+const APP_VERSION = '2026-12-05 food-fix-2';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1561,6 +1577,17 @@ const actions = {
       return;
     }
     openConfirm(pick);
+  },
+  useSugg: (el) => {
+    const b = lastSugg[+el.dataset.i]; if (!b) return;
+    const old = draft.food, ob = old.bases[+$('#fBase').value] || old.bases[0];
+    const nf = basicFood(b);
+    nf.amount = ob && ob.label === 'g' && num($('#fAmt').value) > 0 ? r1(num($('#fAmt').value)) : 100;
+    nf.meal = $('#fMeal') ? $('#fMeal').value : old.meal;
+    const keep = { entryId: draft.entryId, replaceId: draft.replaceId };
+    openConfirm(nf, keep.entryId);
+    if (keep.replaceId) draft.replaceId = keep.replaceId;
+    toast('Numbers filled in from ' + b[0]);
   },
   fixEntry: (el) => {
     const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id);
