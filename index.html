@@ -955,9 +955,65 @@ function lineChart(pts, opts) {
 /* =========================================================
    VITAMINS & SUPPLEMENTS
    ========================================================= */
-const SUPP_TIMES = ['Morning', 'Midday', 'Evening', 'Bedtime'];
+const SUPP_TIMES = ['Wake-up', 'Morning', 'Midday', 'Evening', 'Bedtime'];
 const SUPP_IDEAS = ['Multivitamin', 'Vitamin D3', 'Fish oil (omega-3)', 'Creatine', 'Magnesium', 'Protein powder', 'Vitamin C', 'Zinc', 'Electrolytes', 'Probiotic'];
-const activeSupps = () => S.supps.filter(x => !x.off);
+const activeSupps = () => { autoStartSupps(); return S.supps.filter(x => !x.off); };
+function autoStartSupps() { for (const x of S.supps) if (x.off && x.startOn && x.startOn <= todayKey()) { x.off = false; delete x.startOn; x.note = (x.note || '').replace(/\s*Starts \w+ \d+.*$/, ''); save(); } }
+// Usual label amounts (a starting point only; the bottle and your doctor win)
+const SUPP_DOSES = [
+  [/thyroid|levothyrox|synthroid|armour/i, 'As prescribed', 'Water only. Wait 30–60 min to eat. Keep calcium, iron, magnesium, zinc 4+ hrs away.'],
+  [/omega.?3.*d3|d3.*omega/i, '1 softgel', 'With food'],
+  [/omega|fish oil/i, '1–2 softgels (about 1,000 mg EPA+DHA)', 'With food'],
+  [/\bd3\b|vitamin d/i, '1 softgel (check label, often 1,000–5,000 IU)', 'With food. Count the D3 in your omega-3 too.'],
+  [/\bk2\b/i, '1 capsule (often 100 mcg MK-7)', 'With food'],
+  [/selenium/i, '1 tablet (often 100–200 mcg)', 'With food. Don’t take more selenium from other bottles.'],
+  [/coq10|ubiquinol/i, '1 softgel (often 100–200 mg)', 'With food'],
+  [/magnesium/i, '1 capsule', 'Bedtime. Keep 4+ hrs from thyroid pill.'],
+  [/creatine/i, '5 g', ''],
+  [/multi/i, '1 per label', 'With food'],
+];
+function parseSuppList(txt) {
+  txt = String(txt || '').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/[’‘]/g, "'");
+  const out = [];
+  const started = (txt.match(/started\s+(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/i) || []);
+  const start = started[3] ? `${started[3]}-${started[1].padStart(2, '0')}-${started[2].padStart(2, '0')}` : null;
+  // "Week 2: Add X and Y" -> start dates
+  const weekOf = [];
+  for (const m of txt.matchAll(/week\s*(\d+)\s*:\s*(?:add\s+)?([^\n]+)/gi)) weekOf.push({ wk: +m[1], text: m[2].toLowerCase() });
+  let section = '';
+  for (const raw of txt.split(/\n/)) {
+    const line = raw.trim();
+    if (/^#+/.test(line)) { section = line.replace(/^#+\s*/, '').toLowerCase(); continue; }
+    if (section && !/daily|routine|morning|night|supplement/.test(section)) continue;
+    const m = line.match(/^[-*•]\s*(?:\[[ xX]?\]\s*)?(.+)$/); if (!m) continue;
+    let body = m[1], when = '';
+    const tm = body.match(/^(\d{1,2}:\d{2}\s*[ap]\.?m\.?|[^:]{1,60}?)\s*:\s*(.+)$/i);
+    if (tm) { when = tm[1]; body = tm[2].trim(); }
+    let extra = '';
+    const pm = body.match(/\(([^)]*)\)/); if (pm) { extra = pm[1]; body = body.replace(pm[0], '').trim(); }
+    const wn = when.toLowerCase();
+    const time = /bed|night/.test(wn) ? 'Bedtime' : /lunch|noon|midday/.test(wn) ? 'Midday' : /dinner|evening/.test(wn) ? 'Evening'
+      : /\b([3-6]):\d\d\s*am|wake|empty/.test(wn) ? 'Wake-up' : 'Morning';
+    let name = body.replace(/\.\s*nothing else\.?$/i, '').replace(/\s+with water$/i, '').replace(/\s+softgels?$/i, '').trim();
+    if (!name) continue;
+    const d = SUPP_DOSES.find(([re]) => re.test(name));
+    let dose = /\d/.test(extra) && /capsule|softgel|tablet|mg|mcg|iu|g\b/i.test(extra) ? extra : d ? d[1] : '';
+    let note = d ? d[2] : '';
+    if (/with food/i.test(wn + ' ' + extra) && !/food/i.test(note)) note = ('With food. ' + note).trim();
+    const item = { id: uid(), name, dose, time, note };
+    if (start) {
+      const full = name.toLowerCase();
+      const words = full.split(/[\s+]+/).filter(w => w.length > 1 && !/^(vitamin|nature'?s|bounty|the|and)$/.test(w));
+      const wk = weekOf.find(w => w.text.includes(full)) || weekOf.find(w => words.length && words.every(x => w.text.includes(x)));
+      if (wk && wk.wk > 1) {
+        const on = addDays(start, (wk.wk - 1) * 7);
+        if (on > todayKey()) { item.off = true; item.startOn = on; item.note = (item.note ? item.note.replace(/\.?$/, '. ') : '') + ('Starts ' + niceDate(on, { month: 'short', day: 'numeric' }) + ' (week ' + wk.wk + ')').trim(); }
+      }
+    }
+    out.push(item);
+  }
+  return out;
+}
 const suppTaken = (k, id) => !!(S.suppLog[k] && S.suppLog[k][id]);
 function suppsDone(k) { const a = activeSupps(); return a.length > 0 && a.every(x => suppTaken(k, x.id)); }
 function renderSupps() {
@@ -974,10 +1030,10 @@ function renderSupps() {
     for (const t of SUPP_TIMES) {
       const list = act.filter(x => (x.time || 'Morning') === t);
       if (!list.length) continue;
-      h += `<div class="card"><h3>${{ Morning: '🌅', Midday: '☀️', Evening: '🌆', Bedtime: '🌙' }[t]} ${t}</h3>${list.map(x => {
+      h += `<div class="card"><h3>${{ 'Wake-up': '⏰', Morning: '🌅', Midday: '☀️', Evening: '🌆', Bedtime: '🌙' }[t]} ${t}</h3>${list.map(x => {
         const on = suppTaken(k, x.id);
         return `<div class="item" data-act="suppToggle" data-id="${x.id}"><div style="font-size:26px;width:34px">${on ? '✅' : '⬜'}</div>
-          <div class="grow"><div class="name">${esc(x.name)}</div>${x.dose ? `<div class="muted small">${esc(x.dose)}</div>` : ''}</div></div>`;
+          <div class="grow"><div class="name">${esc(x.name)}</div>${x.dose ? `<div class="muted small">${esc(x.dose)}</div>` : ''}${x.note ? `<div class="small warn">${esc(x.note)}</div>` : ''}</div></div>`;
       }).join('')}</div>`;
     }
     // last 14 days
@@ -989,8 +1045,9 @@ function renderSupps() {
     }).join('')}</div><div class="muted small" style="margin-top:6px">Green = all taken · yellow = some · grey = none</div></div>`;
   }
   // manage list
-  h += `<div class="card"><h3>My list</h3>${S.supps.map(x => `<div class="item" data-act="suppEdit" data-id="${x.id}"><div class="grow"><div class="name">${esc(x.name)}${x.off ? ' <span class="muted small">(paused)</span>' : ''}</div><div class="muted small">${esc([x.dose, x.time].filter(Boolean).join(' · '))}</div></div><div class="muted">Edit ›</div></div>`).join('') || '<div class="muted small" style="margin-top:6px">Nothing yet.</div>'}
-    <div class="spacer"></div><button class="primary big" data-act="suppNew">＋ Add a vitamin or supplement</button></div>`;
+  h += `<div class="card"><h3>My list</h3>${S.supps.map(x => `<div class="item" data-act="suppEdit" data-id="${x.id}"><div class="grow"><div class="name">${esc(x.name)}${x.off ? ` <span class="muted small">(${x.startOn ? 'starts ' + niceDate(x.startOn, { month: 'short', day: 'numeric' }) : 'paused'})</span>` : ''}</div><div class="muted small">${esc([x.dose, x.time].filter(Boolean).join(' · '))}</div></div><div class="muted">Edit ›</div></div>`).join('') || '<div class="muted small" style="margin-top:6px">Nothing yet.</div>'}
+    <div class="spacer"></div><button class="primary big" data-act="suppNew">＋ Add a vitamin or supplement</button>
+    <div class="spacer"></div><button class="big" data-act="suppPasteOpen">📋 Paste my list</button></div>`;
   return h;
 }
 function openSuppForm(x) {
@@ -999,6 +1056,7 @@ function openSuppForm(x) {
     <label>Name</label><input id="spName" value="${esc(x.name)}" placeholder="e.g. Vitamin D3">
     ${isNew ? `<div class="row wrap" style="gap:6px;margin-top:8px">${SUPP_IDEAS.map(n => `<button class="ghost small" data-act="suppIdea">${esc(n)}</button>`).join('')}</div>` : ''}
     <label>How much (optional)</label><input id="spDose" value="${esc(x.dose || '')}" placeholder="e.g. 1 pill, 5000 IU, 5 g">
+    <label>Note (optional)</label><input id="spNote" value="${esc(x.note || '')}" placeholder="e.g. with food, empty stomach">
     <label>When do you take it?</label><select id="spTime">${SUPP_TIMES.map(t => `<option ${t === (x.time || 'Morning') ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <div class="spacer"></div><button class="primary big" data-act="suppSave" data-id="${isNew ? '' : x.id}">${isNew ? 'Add to my list' : 'Save'}</button>
     ${isNew ? '' : `<div class="spacer"></div><button class="big" data-act="suppPause" data-id="${x.id}">${x.off ? '▶️ Start taking it again' : '⏸️ Pause (stopped taking it for now)'}</button>
@@ -1139,7 +1197,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 quick-sets';
+const APP_VERSION = '2026-12-05 supp-list';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1765,11 +1823,35 @@ const actions = {
   },
   suppAll: () => { const k = UI.date; S.suppLog[k] = S.suppLog[k] || {}; activeSupps().forEach(x => { S.suppLog[k][x.id] = true; }); save(); render(); toast('All taken 💪'); },
   suppNew: () => openSuppForm(null),
+  suppPasteOpen: async () => {
+    let clip = '';
+    try { clip = await navigator.clipboard.readText(); } catch (e) {}
+    openSheet(`<div class="sheethead"><h2 style="margin:0">📋 Paste my list</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+      <div class="muted small">Paste your supplement routine. Each line that starts with a dash becomes one item. Amounts are usual label amounts. Check them against your bottles and your doctor.</div>
+      <textarea id="spPaste" style="min-height:180px;margin-top:8px" placeholder="- 5:00 AM: Thyroid pill\n- Breakfast: Vitamin K2\n- Before bed: Magnesium glycinate">${esc(/^[-*#]/m.test(clip) ? clip : '')}</textarea>
+      <div class="spacer"></div><button class="primary big" data-act="suppPastePreview">Next</button><div id="spPrev"></div>`);
+  },
+  suppPastePreview: () => {
+    const items = parseSuppList($('#spPaste').value);
+    window.__suppDraft = items;
+    $('#spPrev').innerHTML = items.length ? `<div class="card" style="margin-top:10px"><h3>${items.length} items found</h3>${items.map(x => `<div class="item"><div class="grow"><div class="name">${esc(x.name)}</div><div class="muted small">${esc(x.time)} · ${esc(x.dose || 'no amount')}</div>${x.note ? `<div class="small warn">${esc(x.note)}</div>` : ''}</div></div>`).join('')}
+      <div class="spacer"></div><button class="primary big" data-act="suppPasteSave">✅ Add these to my list</button>
+      <div class="muted small" style="margin-top:6px">Items already on your list (same name) are updated, not doubled.</div></div>` : '<div class="banner" style="margin-top:10px">No items found. Each supplement needs its own line starting with a dash.</div>';
+  },
+  suppPasteSave: () => {
+    const items = window.__suppDraft || [];
+    for (const it of items) {
+      const ex = S.supps.find(x => x.name.toLowerCase() === it.name.toLowerCase());
+      if (ex) Object.assign(ex, it, { id: ex.id }); else S.supps.push(it);
+    }
+    S.supps.sort((a, b) => SUPP_TIMES.indexOf(a.time) - SUPP_TIMES.indexOf(b.time));
+    save(); closeSheet(); render(); toast(items.length + ' supplements added');
+  },
   suppIdea: (el) => { $('#spName').value = el.textContent; $('#spDose').focus(); },
   suppEdit: (el) => { const x = S.supps.find(y => y.id === el.dataset.id); if (x) openSuppForm(x); },
   suppSave: (el) => {
     const name = $('#spName').value.trim(); if (!name) { toast('Type a name'); return; }
-    const v = { name, dose: $('#spDose').value.trim(), time: $('#spTime').value };
+    const v = { name, dose: $('#spDose').value.trim(), time: $('#spTime').value, note: $('#spNote').value.trim() };
     const x = el.dataset.id && S.supps.find(y => y.id === el.dataset.id);
     if (x) Object.assign(x, v); else S.supps.push(Object.assign({ id: uid() }, v));
     save(); closeSheet(); render(); toast(x ? 'Saved' : 'Added ' + name);
@@ -1977,7 +2059,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList };
 </script>
 </body>
 </html>

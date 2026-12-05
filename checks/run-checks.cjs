@@ -374,6 +374,11 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const bk = await page.evaluate(() => JSON.stringify(window.__bigoh.S));
   check('Supplements are part of the backup', bk.includes('"supps"') && bk.includes('"suppLog"'));
 
+  // 18b2. Paste a supplement list
+  const pl = await page.evaluate(() => window.__bigoh.parseSuppList('## Daily\n- [ ] 6:00 AM: Thyroid pill with water\n- [ ] Breakfast (with food): Fish oil\n- [ ] Before bed: Magnesium glycinate (1 capsule)\n## Plan (started 01-01-2099)\n- Week 1: Fish oil, Magnesium glycinate\n- Week 2: Add Thyroid pill\n## Not taking\n- Ashwagandha'));
+  check('Pasted list: 3 items with times and amounts, skips "not taking"', pl.length === 3 && pl[0].time === 'Wake-up' && pl[2].time === 'Bedtime' && pl[2].dose === '1 capsule' && /food/i.test(pl[1].note), pl);
+  check('Pasted list: items for a later week start paused with a start date', pl[0].off === true && pl[0].startOn === '2099-01-08' && !pl[1].off, pl[0]);
+
   // 18c. Quick sets outside a workout
   await page.click('nav [data-tab=workout]');
   await page.click('[data-act=quickAdd][data-name=""]');
