@@ -372,6 +372,7 @@ function renderFood() {
     <div class="spacer"></div>
     <div class="grid3">${NUTS.slice(1).map(n => `<div class="nut" data-act="nutBreak" data-k="${n.k}" style="cursor:pointer"><div class="muted">${n.label}${nutFlag(n, tot[n.k], k)}</div><b>${fmt(tot[n.k], n.k)}</b><span class="muted">/${fmt(num(g[n.k]), n.k)}${n.unit}</span>${goalBar(n, tot[n.k])}</div>`).join('')}</div>
     ${list.length ? '<div class="spacer"></div><button data-act="nutBreak" data-k="">📊 What’s high or low today? (tap any number too)</button>' : ''}
+    ${k === todayKey() && left > 120 ? '<div class="spacer"></div><button class="primary" data-act="suggest" style="width:100%">🍽️ What should I eat? (fills what’s left)</button>' : ''}
   </div>
   <div class="grid2" style="margin-bottom:12px">
     <button class="primary big" data-act="addFood">＋ Add food</button>
@@ -999,6 +1000,133 @@ function lineChart(pts, opts) {
 }
 
 /* =========================================================
+   WHAT SHOULD I EAT? Suggests foods for what's left today.
+   Your own logged foods first, then everyday USDA foods.
+   ========================================================= */
+const STAPLES = [
+  // [slot, USDA name, unit name (singular), grams per unit, max units]
+  ['protein', 'Chicken, breast, meat only, cooked, roasted', 'chicken breast', 150, 3],
+  ['protein', 'Fish, tuna, light, canned in water, without salt', 'can of tuna', 120, 2],
+  ['protein', 'Fish, salmon, Atlantic, farmed, cooked', 'salmon fillet', 150, 2],
+  ['protein', 'Beef, ground, 93% lean meat / 7% fat, patty, cooked', 'lean beef patty', 110, 3],
+  ['protein', 'Yogurt, Greek, plain, nonfat', 'cup of plain Greek yogurt', 245, 2],
+  ['protein', 'Egg, whole, cooked, hard-boiled', 'hard-boiled egg', 50, 4],
+  ['veg', 'Broccoli, cooked, boiled, drained, without salt', 'cup of broccoli', 156, 2],
+  ['veg', 'Beans, snap, green, cooked, boiled', 'cup of green beans', 125, 2],
+  ['veg', 'Spinach, raw', 'big handful of spinach (2 cups)', 60, 2],
+  ['veg', 'Carrots, raw', 'carrot', 61, 3],
+  ['fruit', 'Apples, raw, with skin', 'apple', 182, 1],
+  ['fruit', 'Strawberries, raw', 'cup of strawberries', 152, 2],
+  ['fruit', 'Blueberries, raw', 'cup of blueberries', 148, 1],
+  ['fruit', 'Oranges, raw', 'orange', 131, 1],
+  ['fruit', 'Bananas, raw', 'banana', 118, 1],
+  ['carb', 'Potatoes, baked, flesh and skin, without salt', 'baked potato', 173, 2],
+  ['carb', 'Rice, brown, long-grain, cooked', 'cup of brown rice', 195, 2],
+  ['carb', 'Sweet potato, cooked, baked in skin, flesh, without salt', 'sweet potato', 114, 2],
+  ['carb', 'Oats', '½ cup of oats (dry)', 40, 2],
+  ['carb', 'Beans, black, mature seeds, cooked, boiled', '½ cup of black beans', 86, 2],
+  ['fat', 'Nuts, almonds', 'handful of almonds (1 oz)', 28, 2],
+  ['fat', 'Avocados, raw', 'half avocado', 68, 2],
+  ['fat', 'Peanut butter, chunk style, without salt', '2 tbsp peanut butter', 32, 1],
+];
+const SLOT_LABEL = { protein: '🍗 Protein', veg: '🥦 Vegetables', fruit: '🍎 Fruit', carb: '🍠 Carbs', fat: '🥑 Healthy fat' };
+const PLURALS = { 'chicken breast': 'chicken breasts', 'can of tuna': 'cans of tuna', 'salmon fillet': 'salmon fillets', 'lean beef patty': 'lean beef patties',
+  'cup of plain Greek yogurt': 'cups of plain Greek yogurt', 'hard-boiled egg': 'hard-boiled eggs', 'cup of broccoli': 'cups of broccoli', 'cup of green beans': 'cups of green beans',
+  'big handful of spinach (2 cups)': 'big handfuls of spinach (4 cups)', 'carrot': 'carrots', 'cup of strawberries': 'cups of strawberries', 'baked potato': 'baked potatoes',
+  'cup of brown rice': 'cups of brown rice', 'sweet potato': 'sweet potatoes', '½ cup of oats (dry)': '1 cup of oats (dry)', '½ cup of black beans': '1 cup of black beans',
+  'handful of almonds (1 oz)': 'handfuls of almonds (2 oz)', 'half avocado': 'whole avocado' };
+const plural = (n, s) => n === 1 ? s : (PLURALS[s] || s);
+
+function staplePer(name) { // per-gram nutrients, picking the lowest-sodium row when names repeat
+  const rows = BASIC.filter(b => b[0] === name).sort((a, b) => a[7] - b[7]);
+  return rows[0] ? basicFood(rows[0]) : null;
+}
+function slotOf(t) {
+  const kc = Math.max(1, t.cal);
+  if (t.protein * 4 / kc >= 0.4) return 'protein';
+  if (t.fat * 9 / kc >= 0.55) return 'fat';
+  if (t.carbs * 4 / kc >= 0.55) return t.fiber >= 2 && t.cal < 120 ? 'veg' : 'carb';
+  return null;
+}
+// Candidate portions for each slot: your own foods first, then staples
+function suggestCandidates() {
+  const out = { protein: [], veg: [], fruit: [], carb: [], fat: [] };
+  const seen = new Set();
+  for (const f of S.favorites.concat(S.recents)) {
+    if (isBlankFood(f) || seen.has((f.name || '').toLowerCase())) continue;
+    seen.add((f.name || '').toLowerCase());
+    const t = entryTotals(f), slot = slotOf(t);
+    if (!slot || slot === 'veg' || t.cal < 40) continue;
+    out[slot].push({ own: true, food: f, unit: amountLabel(f), max: slot === 'protein' ? 3 : 2, per: t });
+  }
+  for (const [slot, name, unit, g, max] of STAPLES) {
+    const f = staplePer(name); if (!f) continue;
+    f.amount = g; f.baseIdx = 0;
+    out[slot].push({ own: false, food: f, unit, grams: g, max, per: entryTotals(f) });
+  }
+  return out;
+}
+function planMeals(k) {
+  const g = S.settings.goals, tot = dayTotals(k);
+  const left = Object.fromEntries(NUTS.map(n => [n.k, num(g[n.k]) - tot[n.k]]));
+  if (left.cal < 120) return { left, items: [], done: true };
+  const cands = suggestCandidates(), items = [];
+  const room = { ...left };
+  const NA_SHARE = { protein: 0.6, veg: 0.3, fruit: 0.2, carb: 0.4, fat: 0.4 };
+  const fits = (c, units, slot) => {
+    const na = c.per.sodium * units, su = c.per.sugar * units;
+    return na <= Math.max(60, room.sodium * NA_SHARE[slot]) && su <= Math.max(1.5, room.sugar) && c.per.cal * units <= room.cal;
+  };
+  const take = (slot, units, c) => { items.push({ slot, c, units }); for (const n of NUTS) room[n.k] -= c.per[n.k] * units; };
+  const pick = (slot, wantUnits) => {
+    const list = cands[slot]; if (!list.length) return;
+    const start = (UI.suggIdx && UI.suggIdx[slot]) || 0;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[(start + i) % list.length];
+      let u = Math.max(1, Math.min(c.max, wantUnits(c)));
+      while (u > 1 && !fits(c, u, slot)) u--;
+      if (fits(c, u, slot)) { take(slot, u, c); return; }
+    }
+  };
+  if (room.protein > 12) pick('protein', c => Math.round((room.protein * 0.9) / Math.max(1, c.per.protein)));
+  if (room.fiber > 3 && room.cal > 60) pick('veg', () => room.fiber > 12 ? 2 : 1);
+  if (room.sugar > 12 && room.cal > 150 && room.carbs > 15) pick('fruit', () => 1);
+  if (room.carbs > 30 && room.cal > 150) pick('carb', c => Math.round((room.carbs * 0.8) / Math.max(1, c.per.carbs)));
+  if (room.fat > 12 && room.cal > 150) pick('fat', c => Math.round((room.fat * 0.6) / Math.max(1, c.per.fat)));
+  return { left, items, room };
+}
+async function openSuggest() {
+  try { await loadBasic(); } catch (e) {}
+  const k = UI.date, p = planMeals(k), g = S.settings.goals;
+  let h = `<div class="sheethead"><h2 style="margin:0">🍽️ What should I eat?</h2><button class="ghost" data-act="closeSheet">Close</button></div>`;
+  if (p.done) { openSheet(h + `<div class="card">You're within ${r0(Math.max(0, p.left.cal))} calories of your goal for the day. Nice work. 👍${p.left.protein > 10 ? ` If you're still hungry, pick something high in protein, like a cup of plain Greek yogurt.` : ''}</div>`); return; }
+  h += `<div class="muted small">Left today: <b>${r0(p.left.cal)}</b> cal · <b>${r0(Math.max(0, p.left.protein))}</b> g protein · ${r0(Math.max(0, p.left.carbs))} g carbs · ${r0(Math.max(0, p.left.fat))} g fat · ${r0(Math.max(0, p.left.fiber))} g fiber${p.left.sodium < 800 ? ` · only <b class="warn">${r0(Math.max(0, p.left.sodium))} mg sodium</b>, so these are low-salt picks` : ''}</div>`;
+  if (!p.items.length) h += `<div class="card" style="margin-top:10px">No good fit found. Try a plain protein like chicken breast or Greek yogurt.</div>`;
+  p.items.forEach((it, i) => {
+    const t = it.c.per, u = it.units;
+    const what = it.c.own ? `${u > 1 ? u + ' × ' : ''}${esc(it.c.food.name)} <span class="muted small">(${esc(it.c.unit)}${it.c.own ? ', one of your foods' : ''})</span>`
+      : `${(() => { const l = plural(u, it.c.unit); return esc(u > 1 && /^(\d|whole)/.test(l) ? l : u + ' ' + l); })()} <span class="muted small">(${r0(it.c.grams * u)} g)</span>`;
+    h += `<div class="card" style="margin-top:10px"><div class="muted small">${SLOT_LABEL[it.slot]}</div><div class="name" style="font-size:17px;margin:2px 0">${what}</div>
+      <div class="muted small">${r0(t.cal * u)} cal · ${r1(t.protein * u)} g protein · ${r1(t.carbs * u)} g carbs · ${r1(t.fat * u)} g fat · ${r1(t.fiber * u)} g fiber · ${r0(t.sodium * u)} mg sodium</div>
+      <div class="row" style="margin-top:8px;gap:8px"><button class="primary" data-act="suggAdd" data-i="${i}">＋ Add</button><button data-act="suggSwap" data-slot="${it.slot}">↻ Something else</button></div></div>`;
+  });
+  if (p.items.length) {
+    const after = dayTotals(k);
+    for (const it of p.items) for (const n of NUTS) after[n.k] += it.c.per[n.k] * it.units;
+    h += `<div class="card" style="margin-top:10px"><h3>If you eat all of this</h3><div class="grid3" style="margin-top:6px">${NUTS.map(n => `<div class="nut"><div class="muted">${n.label}${nutFlag(n, after[n.k], k)}</div><b>${fmt(after[n.k], n.k)}</b><span class="muted">/${fmt(num(g[n.k]), n.k)}${n.unit}</span>${goalBar(n, after[n.k])}</div>`).join('')}</div>
+      <div class="spacer"></div><button class="big" data-act="suggAddAll">＋ Add all to ${esc(guessMeal())}</button>
+      <div class="muted small" style="margin-top:6px">Amounts are a guide. Weigh with your scale and fix the grams after adding.</div></div>`;
+  }
+  window.__suggPlan = p;
+  openSheet(h);
+}
+function suggToEntry(it) {
+  const f = JSON.parse(JSON.stringify(it.c.food));
+  f.amount = r1(num(f.amount) * it.units);
+  return Object.assign(f, { id: uid(), meal: guessMeal() });
+}
+
+/* =========================================================
    VITAMINS & SUPPLEMENTS
    ========================================================= */
 const SUPP_TIMES = ['Wake-up', 'Morning', 'Midday', 'Evening', 'Bedtime'];
@@ -1243,7 +1371,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 salt';
+const APP_VERSION = '2026-12-05 what-to-eat';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1720,6 +1848,18 @@ const actions = {
   },
 
   // food extras
+  suggest: () => { UI.suggIdx = {}; openSuggest(); },
+  suggSwap: (el) => { UI.suggIdx = UI.suggIdx || {}; UI.suggIdx[el.dataset.slot] = (UI.suggIdx[el.dataset.slot] || 0) + 1; openSuggest(); },
+  suggAdd: (el) => {
+    const it = window.__suggPlan.items[+el.dataset.i]; if (!it) return;
+    const k = UI.date; (S.foods[k] = S.foods[k] || []).push(suggToEntry(it));
+    save(); render(); toast('Added ' + it.c.food.name); openSuggest();
+  },
+  suggAddAll: () => {
+    const k = UI.date; S.foods[k] = S.foods[k] || [];
+    for (const it of window.__suggPlan.items) S.foods[k].push(suggToEntry(it));
+    save(); closeSheet(); render(); toast('Added ' + window.__suggPlan.items.length + ' foods to ' + guessMeal());
+  },
   nutBreak: (el) => openSheet(nutBreakdown(el.dataset.k)),
   nutEdit: (el) => { const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id); if (e) openConfirm(e, e.id); },
   waterSet: () => { const k = UI.date; const v = prompt('Total water today (oz)', r0(num(S.water[k]))); if (v == null || v.trim() === '' || !(num(v) >= 0)) return; S.water[k] = num(v); if (!S.water[k]) delete S.water[k]; save(); render(); },
@@ -2109,7 +2249,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic };
 </script>
 </body>
 </html>

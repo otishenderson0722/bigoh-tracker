@@ -409,6 +409,21 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=closeSheet]');
   await page.evaluate(() => { const B = window.__bigoh; B.S.foods['2001-03-01'] = []; B.UI.date = B.UI.date.slice(0, 0) || new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10); B.render(); });
 
+  // 18e. What should I eat?
+  await page.evaluate(() => { const B = window.__bigoh; B.S.foods[B.UI.date] = [{ id: 'sg0', name: 'Earlier food', meal: 'Lunch', bases: [{ label: 'serving', per: { cal: 741, protein: 95, carbs: 51, fat: 19, fiber: 12, sugar: 23.5, sodium: 1822 } }], baseIdx: 0, amount: 1 }]; B.UI.tab = 'food'; B.render(); });
+  await page.click('[data-act=suggest]');
+  await page.waitForSelector('#sheet [data-act=suggAdd]', { timeout: 5000 }).catch(() => {});
+  const sgTxt = await page.textContent('#sheet');
+  check('Suggests chicken for the protein that is left (your own foods first)', /chicken breast/i.test(sgTxt), sgTxt.slice(0, 200));
+  check('Suggests vegetables and fruit too', /Vegetables/.test(sgTxt) && /Fruit/.test(sgTxt));
+  check('Warns sodium is tight and keeps picks low-salt', /low-salt picks/.test(sgTxt));
+  await page.click('#sheet [data-act=suggSwap][data-slot=protein]');
+  check('"Something else" swaps the protein idea', (await page.textContent('#sheet')).split('Vegetables')[0] !== sgTxt.split('Vegetables')[0]);
+  await page.click('#sheet [data-act=suggAddAll]');
+  const sgAfter = await page.evaluate(() => { const B = window.__bigoh; return { n: B.S.foods[B.UI.date].length, t: B.dayTotals(B.UI.date) }; });
+  check('Add all logs the foods and stays under sodium and sugar limits', sgAfter.n >= 4 && sgAfter.t.sodium <= 2300 && sgAfter.t.sugar <= 50.5 && sgAfter.t.protein > 170, sgAfter);
+  await page.evaluate(() => { const B = window.__bigoh; B.S.foods[B.UI.date] = []; B.render(); });
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));
