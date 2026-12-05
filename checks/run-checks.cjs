@@ -256,6 +256,8 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Reads a Shortcut line: weight 268.4, RHR 58, HRV 42, steps 8432', JSON.stringify(p1) === '{"date":"2026-12-05","weight":268.4,"rhr":58,"hrv":42,"steps":8432}', p1);
   const p2 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 weight=121.7 kg rhr= hrv= steps=12345'));
   check('Converts kg to lb and skips blank values', JSON.stringify(p2) === '{"date":"2026-12-05","weight":268.3,"steps":12345}', p2);
+  const p3 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 rhr=13 steps=0'));
+  check('Ignores impossible numbers (resting HR 13, 0 steps)', JSON.stringify(p3) === '{"date":"2026-12-05"}', p3);
   check('Ignores clipboard text that is not from the Shortcut', (await page.evaluate(() => window.__bigoh.parseHealthText('hello 123'))) === null);
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.evaluate(() => navigator.clipboard.writeText('BIGOH weight=267.9 lb rhr=57 hrv=44 steps=9,100'));

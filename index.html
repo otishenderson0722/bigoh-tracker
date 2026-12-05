@@ -1306,6 +1306,8 @@ function parseHealthText(txt) {
       if (S.settings.units === 'kg' && (unit === 'lb' || unit === 'lbs')) v = v / 2.20462;
       v = Math.round(v * 10) / 10;
     } else v = Math.round(v);
+    const ok = { weight: [50, 1000], rhr: [25, 150], hrv: [5, 300], steps: [1, 200000] }[key];
+    if (v < ok[0] || v > ok[1]) continue; // ignore impossible numbers (wrong Health type)
     out[key] = v;
   }
   return out;
