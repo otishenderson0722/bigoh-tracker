@@ -101,6 +101,7 @@
   <button data-act="tab" data-tab="food"><span class="ic">🍽️</span>Food</button>
   <button data-act="tab" data-tab="workout"><span class="ic">🏋️</span>Workout</button>
   <button data-act="tab" data-tab="body"><span class="ic">❤️</span>Body</button>
+  <button data-act="tab" data-tab="supps"><span class="ic">💊</span>Vitamins</button>
   <button data-act="tab" data-tab="week"><span class="ic">📅</span>Week</button>
   <button data-act="tab" data-tab="more"><span class="ic">⚙️</span>More</button>
 </nav>
@@ -152,6 +153,8 @@ function defaultState() {
     split: JSON.parse(JSON.stringify(DEFAULT_SPLIT)),
     workouts: {},    // 'YYYY-MM-DD' -> { day, name, exercises: [{name, sets:[{w, r}]}] }
     body: {},        // 'YYYY-MM-DD' -> { weight, hrv, rhr }
+    supps: [],       // vitamins/supplements: [{id, name, dose, time, off}]
+    suppLog: {},     // 'YYYY-MM-DD' -> { suppId: true }
   };
 }
 
@@ -226,8 +229,8 @@ function migrate(s) {
   s = Object.assign(d, s || {});
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
-  for (const k of ['foods', 'workouts', 'body', 'water', 'measure']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
-  for (const k of ['favorites', 'recents', 'meals', 'recipes']) if (!Array.isArray(s[k])) s[k] = [];
+  for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+  for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
   return s;
 }
@@ -840,6 +843,59 @@ function lineChart(pts, opts) {
   return s + '</svg>';
 }
 
+/* =========================================================
+   VITAMINS & SUPPLEMENTS
+   ========================================================= */
+const SUPP_TIMES = ['Morning', 'Midday', 'Evening', 'Bedtime'];
+const SUPP_IDEAS = ['Multivitamin', 'Vitamin D3', 'Fish oil (omega-3)', 'Creatine', 'Magnesium', 'Protein powder', 'Vitamin C', 'Zinc', 'Electrolytes', 'Probiotic'];
+const activeSupps = () => S.supps.filter(x => !x.off);
+const suppTaken = (k, id) => !!(S.suppLog[k] && S.suppLog[k][id]);
+function suppsDone(k) { const a = activeSupps(); return a.length > 0 && a.every(x => suppTaken(k, x.id)); }
+function renderSupps() {
+  const k = UI.date, act = activeSupps();
+  let h = dateBar();
+  if (!S.supps.length) {
+    h += `<div class="card"><h2>💊 Vitamins & supplements</h2><div class="muted">Add what you take once. Then each day just tap to check them off.</div></div>`;
+  } else {
+    const done = act.filter(x => suppTaken(k, x.id)).length;
+    const st = streak(suppsDone);
+    h += `<div class="card"><div class="row between wrap"><h2 style="margin:0">💊 Taken ${done} of ${act.length}</h2><div class="small">${st ? `🔥 <b>${st}</b>-day streak` : ''}</div></div>
+      ${act.length ? `<div class="bar"><i style="width:${done / act.length * 100}%"></i></div>` : ''}
+      ${done < act.length ? '<div class="spacer"></div><button data-act="suppAll">✅ Mark all taken</button>' : '<div class="good" style="margin-top:8px">All done for the day 💪</div>'}</div>`;
+    for (const t of SUPP_TIMES) {
+      const list = act.filter(x => (x.time || 'Morning') === t);
+      if (!list.length) continue;
+      h += `<div class="card"><h3>${{ Morning: '🌅', Midday: '☀️', Evening: '🌆', Bedtime: '🌙' }[t]} ${t}</h3>${list.map(x => {
+        const on = suppTaken(k, x.id);
+        return `<div class="item" data-act="suppToggle" data-id="${x.id}"><div style="font-size:26px;width:34px">${on ? '✅' : '⬜'}</div>
+          <div class="grow"><div class="name">${esc(x.name)}</div>${x.dose ? `<div class="muted small">${esc(x.dose)}</div>` : ''}</div></div>`;
+      }).join('')}</div>`;
+    }
+    // last 14 days
+    const days = Array.from({ length: 14 }, (_, i) => addDays(todayKey(), i - 13));
+    h += `<div class="card"><h3>Last 2 weeks</h3><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px">${days.map(d => {
+      const n = act.filter(x => suppTaken(d, x.id)).length;
+      const c = n === 0 ? '#2a2f3a' : n >= act.length ? 'var(--accent)' : 'var(--warn)';
+      return `<button data-act="gotoDate" data-k="${d}" data-to="supps" style="padding:6px 0;background:${c};color:${n ? '#000' : 'var(--muted)'};font-size:12px">${d === todayKey() ? '•' : 'SMTWTFS'[new Date(d + 'T12:00').getDay()]}<br><b>${n}/${act.length}</b></button>`;
+    }).join('')}</div><div class="muted small" style="margin-top:6px">Green = all taken · yellow = some · grey = none</div></div>`;
+  }
+  // manage list
+  h += `<div class="card"><h3>My list</h3>${S.supps.map(x => `<div class="item" data-act="suppEdit" data-id="${x.id}"><div class="grow"><div class="name">${esc(x.name)}${x.off ? ' <span class="muted small">(paused)</span>' : ''}</div><div class="muted small">${esc([x.dose, x.time].filter(Boolean).join(' · '))}</div></div><div class="muted">Edit ›</div></div>`).join('') || '<div class="muted small" style="margin-top:6px">Nothing yet.</div>'}
+    <div class="spacer"></div><button class="primary big" data-act="suppNew">＋ Add a vitamin or supplement</button></div>`;
+  return h;
+}
+function openSuppForm(x) {
+  const isNew = !x; x = x || { name: '', dose: '', time: 'Morning' };
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${isNew ? 'Add' : 'Edit'} supplement</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <label>Name</label><input id="spName" value="${esc(x.name)}" placeholder="e.g. Vitamin D3">
+    ${isNew ? `<div class="row wrap" style="gap:6px;margin-top:8px">${SUPP_IDEAS.map(n => `<button class="ghost small" data-act="suppIdea">${esc(n)}</button>`).join('')}</div>` : ''}
+    <label>How much (optional)</label><input id="spDose" value="${esc(x.dose || '')}" placeholder="e.g. 1 pill, 5000 IU, 5 g">
+    <label>When do you take it?</label><select id="spTime">${SUPP_TIMES.map(t => `<option ${t === (x.time || 'Morning') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <div class="spacer"></div><button class="primary big" data-act="suppSave" data-id="${isNew ? '' : x.id}">${isNew ? 'Add to my list' : 'Save'}</button>
+    ${isNew ? '' : `<div class="spacer"></div><button class="big" data-act="suppPause" data-id="${x.id}">${x.off ? '▶️ Start taking it again' : '⏸️ Pause (stopped taking it for now)'}</button>
+    <div class="spacer"></div><button class="danger big" data-act="suppDel" data-id="${x.id}">Delete</button>`}`);
+}
+
 function renderBody() {
   const k = UI.date;
   const b = S.body[k] || {};
@@ -974,7 +1030,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 food-fix-2';
+const APP_VERSION = '2026-12-05 vitamins';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1121,10 +1177,12 @@ function todayCard() {
     ['Workout', !!S.workouts[k], 'workout'],
     ['Water goal', wg > 0 && num(S.water[k]) >= wg, 'food'],
   ];
+  if (activeSupps().length) items.push(['Vitamins', suppsDone(k), 'supps']);
   const fs = streak(d => (S.foods[d] || []).length > 0);
   const ws = streak(d => S.body[d] && S.body[d].weight != null);
   const wk = workoutWeeks();
-  const extras = [ws ? `⚖️ ${ws}-day weigh-in streak` : '', wk ? `🏋️ ${wk} week${wk > 1 ? 's' : ''} in a row with 4+ workouts` : ''].filter(Boolean).join(' · ');
+  const ss = activeSupps().length ? streak(suppsDone) : 0;
+  const extras = [ws ? `⚖️ ${ws}-day weigh-in streak` : '', ss ? `💊 ${ss}-day vitamin streak` : '', wk ? `🏋️ ${wk} week${wk > 1 ? 's' : ''} in a row with 4+ workouts` : ''].filter(Boolean).join(' · ');
   return `<div class="card" id="todayCard"><div class="row between wrap"><h2 style="margin:0">Today's checklist</h2><div class="small">${fs ? `🔥 <b>${fs}</b>-day food streak` : ''}</div></div>
     <div class="grid2" style="margin-top:8px">${items.map(([l, done, tab]) => `<button style="text-align:left" data-act="tab" data-tab="${tab}">${done ? '✅' : '⬜'} ${l}</button>`).join('')}</div>
     ${extras ? `<div class="muted small" style="margin-top:8px">${extras}</div>` : ''}</div>`;
@@ -1432,7 +1490,7 @@ function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $(
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
 
 function render() {
-  const v = { food: renderFood, workout: renderWorkout, body: renderBody, week: renderWeek, more: renderMore }[UI.tab];
+  const v = { food: renderFood, workout: renderWorkout, body: renderBody, supps: renderSupps, week: renderWeek, more: renderMore }[UI.tab];
   $('#view').innerHTML = v();
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === UI.tab));
 }
@@ -1588,6 +1646,29 @@ const actions = {
     openConfirm(nf, keep.entryId);
     if (keep.replaceId) draft.replaceId = keep.replaceId;
     toast('Numbers filled in from ' + b[0]);
+  },
+  suppToggle: (el) => {
+    const k = UI.date, id = el.dataset.id;
+    S.suppLog[k] = S.suppLog[k] || {};
+    if (S.suppLog[k][id]) delete S.suppLog[k][id]; else S.suppLog[k][id] = true;
+    if (!Object.keys(S.suppLog[k]).length) delete S.suppLog[k];
+    save(); render();
+  },
+  suppAll: () => { const k = UI.date; S.suppLog[k] = S.suppLog[k] || {}; activeSupps().forEach(x => { S.suppLog[k][x.id] = true; }); save(); render(); toast('All taken 💪'); },
+  suppNew: () => openSuppForm(null),
+  suppIdea: (el) => { $('#spName').value = el.textContent; $('#spDose').focus(); },
+  suppEdit: (el) => { const x = S.supps.find(y => y.id === el.dataset.id); if (x) openSuppForm(x); },
+  suppSave: (el) => {
+    const name = $('#spName').value.trim(); if (!name) { toast('Type a name'); return; }
+    const v = { name, dose: $('#spDose').value.trim(), time: $('#spTime').value };
+    const x = el.dataset.id && S.supps.find(y => y.id === el.dataset.id);
+    if (x) Object.assign(x, v); else S.supps.push(Object.assign({ id: uid() }, v));
+    save(); closeSheet(); render(); toast(x ? 'Saved' : 'Added ' + name);
+  },
+  suppPause: (el) => { const x = S.supps.find(y => y.id === el.dataset.id); if (x) { x.off = !x.off; save(); closeSheet(); render(); } },
+  suppDel: (el) => {
+    if (!confirm('Delete this from your list? Past check marks stay in your history.')) return;
+    S.supps = S.supps.filter(y => y.id !== el.dataset.id); save(); closeSheet(); render();
   },
   fixEntry: (el) => {
     const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id);

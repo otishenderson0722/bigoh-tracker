@@ -318,6 +318,30 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Info button on Barbell Bench Press opens its how-to page', await page.isVisible('#sheet >> text=How to do it'));
   await page.click('[data-act=closeSheet]');
 
+  // 18b. Vitamins & supplements
+  await page.click('[data-act=goToday]').catch(() => {});
+  await page.click('nav [data-tab=supps]');
+  check('Vitamins tab opens with an empty list', await page.isVisible('text=Add what you take once'));
+  for (const [n, d, t] of [['Vitamin D3', '5000 IU', 'Morning'], ['Creatine', '5 g', 'Morning'], ['Magnesium', '400 mg', 'Bedtime']]) {
+    await page.click('[data-act=suppNew]');
+    await page.fill('#spName', n); await page.fill('#spDose', d); await page.selectOption('#spTime', t);
+    await page.click('[data-act=suppSave]');
+  }
+  check('Three supplements on the list', (await page.evaluate(() => window.__bigoh.S.supps.length)) === 3);
+  check('Grouped by time of day', await page.isVisible('h3:has-text("Bedtime")'));
+  await page.click('[data-act=suppToggle] >> nth=0');
+  check('Tapping one marks it taken (1 of 3)', await page.isVisible('text=Taken 1 of 3'));
+  check('Today checklist shows Vitamins not done yet', await page.evaluate(() => { window.__bigoh.UI.tab = 'food'; window.__bigoh.render(); return document.querySelector('#todayCard').textContent.includes('⬜ Vitamins'); }));
+  await page.click('nav [data-tab=supps]');
+  await page.click('[data-act=suppAll]');
+  check('Mark all taken finishes the day', await page.isVisible('text=All done for the day'));
+  check('Shows a 1-day streak', await page.isVisible('text=1-day streak'));
+  await page.click('[data-act=suppEdit] >> nth=2');
+  await page.click('[data-act=suppPause]');
+  check('Pausing one drops it from today (2 of 2)', await page.isVisible('text=Taken 2 of 2'));
+  const bk = await page.evaluate(() => JSON.stringify(window.__bigoh.S));
+  check('Supplements are part of the backup', bk.includes('"supps"') && bk.includes('"suppLog"'));
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));
