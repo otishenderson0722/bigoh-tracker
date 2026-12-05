@@ -1352,6 +1352,7 @@ const actions = {
   healthPaste: () => {
     const d = parseHealthText($('#healthTxt').value);
     if (d && applyHealth(d)) { UI.date = d.date || todayKey(); UI.tab = 'body'; closeSheet(); render(); }
+    else if (d) toast('The Shortcut ran, but Apple Health had no resting HR or steps for today yet');
     else toast('That text has no Big OH Health data in it');
   },
 
