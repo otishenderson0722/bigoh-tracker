@@ -13,7 +13,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('dialog', d => d.type() === 'prompt' ? d.accept(d.defaultValue() || 'Test exercise') : d.accept());
+  page.on('dialog', d => d.type() !== 'prompt' ? d.accept() : d.accept(/grams/.test(d.message()) ? '40' : (d.defaultValue() || 'Test exercise')));
   let offCalls = [];
   await page.route('https://world.openfoodfacts.org/**', (route) => {
     const u = route.request().url(); offCalls.push(u);
@@ -47,6 +47,8 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   if (nm) {
     const opt = await page.$$eval('#fBase option', o => o.map(x => x.textContent));
     check('Scanned food offers "serving (15 g)" and grams', opt[0] === 'serving (15 g)' && opt.includes('grams'), opt);
+    const def = await page.evaluate(() => ({ base: document.querySelector('#fBase').selectedOptions[0].textContent, amt: document.querySelector('#fAmt').value }));
+    check('Kitchen scale: scanned food starts in grams at one serving (15 g)', def.base === 'grams' && def.amt === '15', def);
     await page.selectOption('#fBase', { label: 'grams' });
     await page.fill('#fAmt', '30');
     await page.dispatchEvent('#fAmt', 'input');
@@ -164,10 +166,28 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=pickMeal]');
   t2 = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date));
   check('Adding the saved meal adds 165 cal', Math.round(t2.cal) === 327 + 165, t2);
+  // 14b. Typed-in food, then switch to grams with the kitchen scale
+  const oBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.click('text=✏️ Type it in');
+  await page.fill('#fName', 'Oats');
+  await page.fill('[data-per="cal"]', '150'); await page.fill('[data-per="protein"]', '5');
+  await page.click('[data-act=addGrams]');           // label says 1 serving = 40 g
+  await page.fill('#fAmt', '80'); await page.dispatchEvent('#fAmt', 'input');
+  await page.click('[data-act=saveFood]');
+  const oAfter = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  check('Typed-in food weighed at 80 g (label: 40 g = 150 cal) adds 300 cal', Math.round(oAfter - oBefore) === 300, { oBefore, oAfter });
+  await page.click('.item >> text=Oats');
+  const og = await page.evaluate(() => ({ base: document.querySelector('#fBase').selectedOptions[0].textContent, amt: document.querySelector('#fAmt').value }));
+  await page.selectOption('#fBase', { index: 0 });
+  check('Switching Oats from grams back to servings converts 80 g to 2 servings', (await page.$eval('#fAmt', e => e.value)) === '2', await page.$eval('#fAmt', e => e.value));
+  await page.click('[data-act=deleteEntry]');
+
   // 15. Recipe builder
   await page.click('[data-act=addFood] >> nth=0');
   await page.click('[data-act=newRecipe]');
   await page.fill('#rName', 'Turkey chili');
+  await page.fill('#rTotalG', '1000');
   await page.fill('#rServ', '4'); await page.dispatchEvent('#rServ', 'change');
   await page.click('[data-act=recipeAddIng]');
   await page.click('text=✏️ Type it in');
@@ -184,6 +204,8 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=saveRecipe]');
   await page.click('[data-act=addFood] >> nth=0');
   await page.click('[data-act=pickRecipe]');
+  const rdef = await page.evaluate(() => ({ base: document.querySelector('#fBase').selectedOptions[0].textContent, amt: document.querySelector('#fAmt').value }));
+  check('Recipe with a weighed pot (1000 g, 4 servings) starts at a 250 g portion', rdef.base === 'grams' && rdef.amt === '250', rdef);
   await page.click('[data-act=saveFood]');
   t2 = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date));
   check('Logging 1 serving of the recipe adds 300 cal and 28 g protein', Math.round(t2.cal) === 327 + 165 + 300 && Math.abs(t2.protein - (32.9 + 31 + 28)) < 0.2, t2);
