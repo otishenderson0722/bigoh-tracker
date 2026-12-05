@@ -267,8 +267,17 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const hb = await page.evaluate(() => window.__bigoh.S.body[window.__bigoh.UI.date]);
   check('Garmin button imports today\'s data from the clipboard', hb && hb.weight === 267.9 && hb.rhr === 57 && hb.hrv === 44 && hb.steps === 9100, hb);
   await page.evaluate(() => navigator.clipboard.writeText('nothing here'));
-  await page.click('[data-act=healthImport]');
+  await page.click('[data-act=healthImport]');   // 1st tap: sends you to the Shortcut
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));  // coming back
+  await page.waitForSelector('#sheet >> text=Bring in my numbers', { timeout: 3000 }).catch(() => {});
+  check('Coming back from the Shortcut shows a "Bring in my numbers" button', await page.isVisible('#sheet >> text=Bring in my numbers'));
+  await page.evaluate(() => navigator.clipboard.writeText('BIGOH date=2026-12-05 rhr=0 steps=0 || check: stepsamples 0 / heart'));
+  await page.click('#sheet [data-act=healthImport]');
   await page.waitForSelector('#healthTxt', { timeout: 3000 }).catch(() => {});
+  check('When the Shortcut finds nothing, the app shows what it copied (for a screenshot)', await page.isVisible('#sheet >> text=stepsamples 0'));
+  const p4 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 rhr=52 steps=335 || check: stepsamples 40 / heart 52 count/min'));
+  check('Reads the new Shortcut line and ignores the check part', JSON.stringify(p4) === '{"date":"2026-12-05","rhr":52,"steps":335}', p4);
   check('With nothing to import it shows a paste box and help', await page.isVisible('#healthTxt'));
   await page.fill('#healthTxt', 'BIGOH weight=267.5 lb');
   await page.click('[data-act=healthPaste]');

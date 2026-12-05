@@ -956,7 +956,7 @@ function renderMore() {
   <div class="card"><h2>📚 Exercise library</h2><div class="muted small">${'870+'} exercises with pictures and how-to steps. Search by name, muscle, or equipment.</div><div class="spacer"></div><button class="big" data-act="library">Open the exercise library</button></div>
 
   <div class="card"><h2>⌚ Garmin watch → this app</h2>
-    <div class="muted small">Garmin can't talk to this app directly. But Garmin Connect can send data to Apple Health, and an iPhone Shortcut can pass it from Health into this app. One-time setup steps are in your Claude chat. After that: run the Shortcut (or let it run by itself each morning), open this app, go to the Body tab, and tap <b>Get today's Garmin / Health data</b>.</div>
+    <div class="muted small">Garmin can't talk to this app directly. But Garmin Connect can send data to Apple Health, and an iPhone Shortcut can pass it from Health into this app. One-time setup: add the <b>Big OH Health 2</b> Shortcut (steps are in your Claude chat). After that, tap <b>Get today's Garmin / Health data</b> on the Body tab. It runs the Shortcut, and when you come back you tap <b>Bring in my numbers</b>.</div>
     <div class="spacer"></div><button class="big" data-act="healthImport">⌚ Get today's Garmin / Health data</button>
   </div>
 
@@ -1290,6 +1290,7 @@ function persistSplitInputs() {
 function parseHealthText(txt) {
   txt = String(txt || '');
   if (!/BIGOH/i.test(txt)) return null;
+  txt = txt.split('||')[0];
   const out = {};
   const dm = txt.match(/date\s*=\s*(\d{4})-(\d{1,2})-(\d{1,2})/i);
   if (dm) out.date = dm[1] + '-' + dm[2].padStart(2, '0') + '-' + dm[3].padStart(2, '0');
@@ -1323,19 +1324,38 @@ function applyHealth(d) {
   toast('Imported ' + got.map(x => names[x]).join(', ') + (k === todayKey() ? '' : ' for ' + shortDate(k)));
   return got.length;
 }
-async function healthImport() {
-  let txt = '';
-  try { if (navigator.clipboard && navigator.clipboard.readText) txt = await navigator.clipboard.readText(); } catch (e) { txt = ''; }
-  const d = parseHealthText(txt);
-  if (d && applyHealth(d)) { UI.date = d.date || todayKey(); UI.tab = 'body'; render(); return; }
-  openSheet(`<div class="sheethead"><h2 style="margin:0">⌚ Garmin / Health data</h2><button class="ghost" data-act="closeSheet">Close</button></div>
-    <div class="muted small">${d ? 'The Shortcut ran, but Apple Health had no weight, HRV, resting HR, or steps for today yet. Sync your watch in the Garmin Connect app, then run the Shortcut again.' : 'I could not find Big OH Health data to paste. First run the <b>Big OH Health</b> Shortcut (button below), then come back and tap the Garmin button again. If iPhone asks, tap <b>Allow Paste</b>.'}</div>
-    <div class="spacer"></div><a class="btn" style="display:block;text-align:center;text-decoration:none" href="shortcuts://run-shortcut?name=Big%20OH%20Health">▶️ Run the Big OH Health Shortcut now</a>
-    <div class="muted small" style="margin-top:6px">After it runs, come back to this app and tap the Garmin button again.</div>
-    <label>Or paste it here yourself</label><textarea id="healthTxt" style="min-height:70px" placeholder="BIGOH date=… weight=… rhr=… hrv=… steps=…"></textarea>
-    <div class="spacer"></div><button class="primary big" data-act="healthPaste">Import</button>
-    <div class="muted small" style="margin-top:8px">How to set up the Shortcut: More tab → “Garmin watch → this app”.</div>`);
+const SHORTCUT_NAME = 'Big OH Health 2';
+let healthPending = false; // we sent Otis to the Shortcut and are waiting for him to come back
+async function readClip() {
+  try { if (navigator.clipboard && navigator.clipboard.readText) return await navigator.clipboard.readText(); } catch (e) {}
+  return '';
 }
+function runShortcut() {
+  healthPending = true;
+  location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent(SHORTCUT_NAME);
+}
+async function healthImport() {
+  const txt = await readClip();
+  const d = parseHealthText(txt);
+  if (d && applyHealth(d)) { healthPending = false; closeSheet(); UI.date = d.date || todayKey(); UI.tab = 'body'; render(); return; }
+  if (!healthPending && !d) { runShortcut(); return; } // first tap: go get fresh numbers
+  healthPending = false;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">⌚ Garmin / Health data</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="muted small">${d ? 'The Shortcut ran, but it found no resting heart rate or steps. Please take a screenshot of this screen and send it to Claude.' : 'No Garmin numbers were found to bring in. Tap the button below to run the Shortcut, then come back and tap <b>Bring in my numbers</b>.'}</div>
+    ${txt ? `<div class="card" style="margin-top:8px;font-size:12px;word-break:break-all"><b>What the Shortcut copied:</b><br>${esc(txt.slice(0, 600))}</div>` : ''}
+    <div class="spacer"></div><button class="big" data-act="healthRun">▶️ Run the Shortcut now</button>
+    <label>Or paste it here yourself</label><textarea id="healthTxt" style="min-height:70px" placeholder="BIGOH date=… rhr=… steps=…"></textarea>
+    <div class="spacer"></div><button class="primary big" data-act="healthPaste">Import</button>`);
+}
+// Coming back from the Shortcuts app: show one big button (iPhone needs a tap before reading the clipboard).
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !healthPending) return;
+  setTimeout(() => {
+    openSheet(`<div class="sheethead"><h2 style="margin:0">⌚ Welcome back</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+      <div class="muted" style="margin-bottom:12px">Tap the button to bring in your Garmin numbers. If iPhone asks, tap <b>Allow Paste</b>.</div>
+      <button class="primary big" data-act="healthImport">⌚ Bring in my numbers</button>`);
+  }, 300);
+});
 /* =========================================================
    SHEET + RENDER + EVENTS
    ========================================================= */
@@ -1351,6 +1371,7 @@ function render() {
 
 const actions = {
   healthImport: () => healthImport(),
+  healthRun: () => runShortcut(),
   healthPaste: () => {
     const d = parseHealthText($('#healthTxt').value);
     if (d && applyHealth(d)) { UI.date = d.date || todayKey(); UI.tab = 'body'; closeSheet(); render(); }

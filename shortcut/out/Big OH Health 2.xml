@@ -10,7 +10,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>WFCommentActionText</key>
-				<string>Big OH Tracker: copies resting heart rate and today's steps from Apple Health (Garmin Connect syncs there). Then open Big OH &gt; Body &gt; Get today's Garmin / Health data.</string>
+				<string>Big OH Tracker v2: copies resting heart rate and today's steps from Apple Health (Garmin Connect syncs there). Then open Big OH &gt; Body &gt; Get today's Garmin / Health data.</string>
 			</dict>
 		</dict>
 		<dict>
@@ -19,7 +19,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>2A588FFD-BA83-46E1-ACC5-882518E9AB64</string>
+				<string>07D504ED-4707-4897-BCC8-BFFFFCAC7DA9</string>
 				<key>WFContentItemFilter</key>
 				<dict>
 					<key>Value</key>
@@ -71,7 +71,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>6DA8CD8C-C461-4BE1-93BD-379D01A57CEE</string>
+				<string>8A4620AF-F160-4871-9985-DEEA563A5CAF</string>
 				<key>WFContentItemPropertyName</key>
 				<string>Value</string>
 				<key>WFInput</key>
@@ -81,7 +81,7 @@
 						<key>OutputName</key>
 						<string>Health Samples</string>
 						<key>OutputUUID</key>
-						<string>2A588FFD-BA83-46E1-ACC5-882518E9AB64</string>
+						<string>07D504ED-4707-4897-BCC8-BFFFFCAC7DA9</string>
 						<key>Type</key>
 						<string>ActionOutput</string>
 					</dict>
@@ -96,7 +96,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>72991890-AED7-43DB-A074-BA44A151E72F</string>
+				<string>C36690A3-6DB2-4C8F-8605-A61E3DEA6F05</string>
 				<key>WFContentItemFilter</key>
 				<dict>
 					<key>Value</key>
@@ -135,12 +135,7 @@
 								<key>Removable</key>
 								<true/>
 								<key>Values</key>
-								<dict>
-									<key>Number</key>
-									<string>7</string>
-									<key>Unit</key>
-									<integer>16</integer>
-								</dict>
+								<dict/>
 							</dict>
 						</array>
 						<key>WFContentPredicateBoundedDate</key>
@@ -149,16 +144,6 @@
 					<key>WFSerializationType</key>
 					<string>WFContentPredicateTableTemplate</string>
 				</dict>
-				<key>WFContentItemLimitEnabled</key>
-				<true/>
-				<key>WFContentItemLimitNumber</key>
-				<integer>1</integer>
-				<key>WFContentItemSortOrder</key>
-				<string>Latest First</string>
-				<key>WFContentItemSortProperty</key>
-				<string>Start Date</string>
-				<key>WFHKSampleFilteringGroupBy</key>
-				<string>Day</string>
 			</dict>
 		</dict>
 		<dict>
@@ -167,7 +152,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>06DC4E43-FC46-4BAD-914F-BFE1178754A1</string>
+				<string>5E52575A-671F-4C06-BB1A-CF4E3B2E7C82</string>
 				<key>WFContentItemPropertyName</key>
 				<string>Value</string>
 				<key>WFInput</key>
@@ -177,7 +162,7 @@
 						<key>OutputName</key>
 						<string>Health Samples</string>
 						<key>OutputUUID</key>
-						<string>72991890-AED7-43DB-A074-BA44A151E72F</string>
+						<string>C36690A3-6DB2-4C8F-8605-A61E3DEA6F05</string>
 						<key>Type</key>
 						<string>ActionOutput</string>
 					</dict>
@@ -188,11 +173,61 @@
 		</dict>
 		<dict>
 			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.statistics</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>Input</key>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>OutputName</key>
+						<string>Value</string>
+						<key>OutputUUID</key>
+						<string>5E52575A-671F-4C06-BB1A-CF4E3B2E7C82</string>
+						<key>Type</key>
+						<string>ActionOutput</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenAttachment</string>
+				</dict>
+				<key>UUID</key>
+				<string>F92CE84F-D3B9-4644-B82F-673FF26067FB</string>
+				<key>WFStatisticsOperation</key>
+				<string>Sum</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.count</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>Input</key>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>OutputName</key>
+						<string>Health Samples</string>
+						<key>OutputUUID</key>
+						<string>C36690A3-6DB2-4C8F-8605-A61E3DEA6F05</string>
+						<key>Type</key>
+						<string>ActionOutput</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenAttachment</string>
+				</dict>
+				<key>UUID</key>
+				<string>E4B5404B-8113-42FF-B694-3C054F61E586</string>
+				<key>WFCountType</key>
+				<string>Items</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
 			<string>is.workflow.actions.format.date</string>
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>5D124512-8C91-4DDF-B2C5-9692310F281E</string>
+				<string>056AFF91-E2BE-4E83-AC65-B970DA2F018F</string>
 				<key>WFDate</key>
 				<dict>
 					<key>Value</key>
@@ -223,7 +258,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>2B0D59E5-7ADA-42C6-B83B-0EE6AF533AF1</string>
+				<string>480D6ACA-46CD-42BC-8293-414CA98FF6A4</string>
 				<key>WFTextActionText</key>
 				<dict>
 					<key>Value</key>
@@ -235,7 +270,7 @@
 								<key>OutputName</key>
 								<string>Formatted Date</string>
 								<key>OutputUUID</key>
-								<string>5D124512-8C91-4DDF-B2C5-9692310F281E</string>
+								<string>056AFF91-E2BE-4E83-AC65-B970DA2F018F</string>
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>
@@ -244,22 +279,40 @@
 								<key>OutputName</key>
 								<string>Value</string>
 								<key>OutputUUID</key>
-								<string>6DA8CD8C-C461-4BE1-93BD-379D01A57CEE</string>
+								<string>8A4620AF-F160-4871-9985-DEEA563A5CAF</string>
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>
 							<key>{25, 1}</key>
 							<dict>
 								<key>OutputName</key>
-								<string>Value</string>
+								<string>Statistics</string>
 								<key>OutputUUID</key>
-								<string>06DC4E43-FC46-4BAD-914F-BFE1178754A1</string>
+								<string>F92CE84F-D3B9-4644-B82F-673FF26067FB</string>
+								<key>Type</key>
+								<string>ActionOutput</string>
+							</dict>
+							<key>{49, 1}</key>
+							<dict>
+								<key>OutputName</key>
+								<string>Count</string>
+								<key>OutputUUID</key>
+								<string>E4B5404B-8113-42FF-B694-3C054F61E586</string>
+								<key>Type</key>
+								<string>ActionOutput</string>
+							</dict>
+							<key>{59, 1}</key>
+							<dict>
+								<key>OutputName</key>
+								<string>Health Samples</string>
+								<key>OutputUUID</key>
+								<string>07D504ED-4707-4897-BCC8-BFFFFCAC7DA9</string>
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>
 						</dict>
 						<key>string</key>
-						<string>BIGOH date=￼ rhr=￼ steps=￼</string>
+						<string>BIGOH date=￼ rhr=￼ steps=￼ || check: stepsamples ￼ / heart ￼</string>
 					</dict>
 					<key>WFSerializationType</key>
 					<string>WFTextTokenString</string>
@@ -272,7 +325,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>B7AF437A-7931-48B9-A1B3-30D1CF0035FB</string>
+				<string>0F936E73-ECCC-410E-80B3-7282103AA4AB</string>
 				<key>WFInput</key>
 				<dict>
 					<key>Value</key>
@@ -280,7 +333,7 @@
 						<key>OutputName</key>
 						<string>Text</string>
 						<key>OutputUUID</key>
-						<string>2B0D59E5-7ADA-42C6-B83B-0EE6AF533AF1</string>
+						<string>480D6ACA-46CD-42BC-8293-414CA98FF6A4</string>
 						<key>Type</key>
 						<string>ActionOutput</string>
 					</dict>
@@ -295,15 +348,25 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>BC3D2BBD-9E93-401F-89EE-50886BE4308F</string>
+				<string>AF5BEBF5-0729-4B1D-86DC-46741FAB509B</string>
 				<key>WFNotificationActionBody</key>
 				<dict>
 					<key>Value</key>
 					<dict>
 						<key>attachmentsByRange</key>
-						<dict/>
+						<dict>
+							<key>{0, 1}</key>
+							<dict>
+								<key>OutputName</key>
+								<string>Text</string>
+								<key>OutputUUID</key>
+								<string>480D6ACA-46CD-42BC-8293-414CA98FF6A4</string>
+								<key>Type</key>
+								<string>ActionOutput</string>
+							</dict>
+						</dict>
 						<key>string</key>
-						<string>Garmin data copied. Open Big OH &gt; Body &gt; Get today's Garmin / Health data.</string>
+						<string>￼</string>
 					</dict>
 					<key>WFSerializationType</key>
 					<string>WFTextTokenString</string>
@@ -337,7 +400,7 @@
 	<key>WFWorkflowMinimumClientVersionString</key>
 	<string>900</string>
 	<key>WFWorkflowName</key>
-	<string>Big OH Health</string>
+	<string>Big OH Health 2</string>
 	<key>WFWorkflowOutputContentItemClasses</key>
 	<array/>
 	<key>WFWorkflowTypes</key>
