@@ -97,6 +97,26 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Next day suggests Day 2 in the rotation', nextBtn.includes('Day 2'), nextBtn);
   await page.click('[data-act=startWorkout][data-i="0"]');
   check('Shows last time for Bench press', await page.isVisible('text=135×10, 135×8'));
+  // move buttons right on the exercise
+  const n0 = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date].exercises.map(e => e.name));
+  await page.click('[data-act=exMove][data-ei="1"][data-d="-1"]');
+  const n1 = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date].exercises.map(e => e.name));
+  check('▲ on an exercise moves it up without a menu', n1[0] === n0[1] && n1[1] === n0[0], n1);
+  await page.click('[data-act=exMove][data-ei="0"][data-d="1"]');
+  // workout score
+  const bi = 0;
+  await page.fill(`[data-set=w][data-ei="${bi}"][data-si="0"]`, '145'); await page.fill(`[data-set=r][data-ei="${bi}"][data-si="0"]`, '10');
+  await page.fill(`[data-set=w][data-ei="${bi}"][data-si="1"]`, '145'); await page.fill(`[data-set=r][data-ei="${bi}"][data-si="1"]`, '9');
+  check('Typing a set does not redraw the page (field keeps focus)', await page.evaluate(() => document.activeElement && document.activeElement.dataset.set === 'r'));
+  await page.selectOption('[data-wf=rpe]', '8');
+  await page.fill('[data-wf=minutes]', '55'); await page.dispatchEvent('[data-wf=minutes]', 'change');
+  await page.fill('[data-wf=avgHr]', '128'); await page.dispatchEvent('[data-wf=avgHr]', 'change');
+  await page.fill('[data-wf=maxHr]', '162'); await page.dispatchEvent('[data-wf=maxHr]', 'change');
+  await page.click('[data-act=finishWorkout]');
+  const sc = await page.textContent('#scoreCard').catch(() => '');
+  check('Finishing shows a workout score out of 100', /\/100/.test(sc), sc.slice(0, 80));
+  check('Score finds the new bench record and beats last time', /145 lb \(was 135\)/.test(sc) && /\+\d+%/.test(sc), sc);
+  check('Score shows effort, time and heart rate', /8 out of 10/.test(sc) && /55 minutes/.test(sc) && /averaged 128/.test(sc), sc);
   
   await page.click('[data-act=deleteWorkout]').catch(() => {});
   await page.click('[data-act=day][data-n="-1"]');
