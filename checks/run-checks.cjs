@@ -116,6 +116,16 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const sc = await page.textContent('#scoreCard').catch(() => '');
   check('Finishing shows a workout score out of 100', /\/100/.test(sc), sc.slice(0, 80));
   check('Score finds the new bench record and beats last time', /145 lb \(was 135\)/.test(sc) && /\+\d+%/.test(sc), sc);
+  // bodyweight sets (no weight) count, and records are most reps
+  const bwRes = await page.evaluate(() => {
+    const B = window.__bigoh, S = B.S;
+    S.workouts['2001-01-01'] = { day: null, name: 'TRX day', exercises: [{ name: 'Pushups', sets: [{ w: '', r: 15 }, { w: '', r: 12 }] }] };
+    S.workouts['2001-01-08'] = { day: null, name: 'TRX day', exercises: [{ name: 'Pushups', sets: [{ w: '', r: 18 }, { w: '', r: 14 }] }] };
+    const e = B.evalWorkout('2001-01-08');
+    delete S.workouts['2001-01-01']; delete S.workouts['2001-01-08'];
+    return e;
+  });
+  check('Bodyweight sets count as work and push-up reps can be a record', bwRes.parts[1].pts === 30 && bwRes.prs.some(x => /18 reps \(was 15\)/.test(x)), bwRes);
   check('Score shows effort, time and heart rate', /8 out of 10/.test(sc) && /55 minutes/.test(sc) && /averaged 128/.test(sc), sc);
   
   await page.click('[data-act=deleteWorkout]').catch(() => {});

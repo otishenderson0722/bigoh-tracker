@@ -786,31 +786,41 @@ function renderWorkout() {
 }
 
 /* Workout score (0–100): did you do the work, did you beat last time, how hard, how long. */
+// Bodyweight sets (no weight typed, e.g. push-ups, TRX): count about 65% of your body weight per rep.
+function bodyLoad(k) {
+  const ks = Object.keys(S.body).filter(x => x <= k && num(S.body[x].weight) > 0).sort();
+  const bw = ks.length ? num(S.body[ks[ks.length - 1]].weight) : (S.settings.units === 'kg' ? 122 : 270);
+  return bw * 0.65;
+}
+function setLoad(st, bl) { return (num(st.w) > 0 ? num(st.w) : bl) * num(st.r); }
 function evalWorkout(k) {
   const w = S.workouts[k];
   const done = (st) => num(st.r) > 0;
+  const bl = bodyLoad(k);
   let planned = 0, did = 0, vol = 0;
-  for (const ex of w.exercises) for (const st of ex.sets) { planned++; if (done(st)) { did++; vol += num(st.w) * num(st.r); } }
+  for (const ex of w.exercises) for (const st of ex.sets) { planned++; if (done(st)) { did++; vol += setLoad(st, bl); } }
   // last time you did the same day of your split (or same name)
   const prevK = Object.keys(S.workouts).filter(x => x < k && (w.day != null ? S.workouts[x].day === w.day : S.workouts[x].name === w.name)).sort().pop();
   let prevVol = null;
-  if (prevK) { prevVol = 0; for (const ex of S.workouts[prevK].exercises) for (const st of ex.sets) if (done(st)) prevVol += num(st.w) * num(st.r); }
-  // personal records: heaviest weight ever for that exercise
+  if (prevK) { prevVol = 0; const pbl = bodyLoad(prevK); for (const ex of S.workouts[prevK].exercises) for (const st of ex.sets) if (done(st)) prevVol += setLoad(st, pbl); }
+  // personal records: heaviest weight ever, or most reps in a set for bodyweight exercises
   const prs = [];
   for (const ex of w.exercises) {
-    const best = Math.max(0, ...ex.sets.filter(done).map(st => num(st.w)));
-    if (!best) continue;
+    const sets = ex.sets.filter(done); if (!sets.length) continue;
+    const bwEx = sets.every(st => !(num(st.w) > 0));
+    const val = (st) => bwEx ? num(st.r) : num(st.w);
+    const best = Math.max(0, ...sets.map(val));
     const nm = ex.name.trim().toLowerCase();
     let before = null;
     for (const x of Object.keys(S.workouts)) if (x < k) for (const e2 of S.workouts[x].exercises) if (e2.name.trim().toLowerCase() === nm)
-      for (const st of e2.sets) if (done(st)) before = Math.max(before || 0, num(st.w));
-    if (before != null && best > before) prs.push(`${ex.name} ${best} ${S.settings.units} (was ${before})`);
+      for (const st of e2.sets) if (done(st) && (bwEx ? !(num(st.w) > 0) : num(st.w) > 0)) before = Math.max(before || 0, val(st));
+    if (before != null && best > before) prs.push(bwEx ? `${ex.name} ${best} reps (was ${before})` : `${ex.name} ${best} ${S.settings.units} (was ${before})`);
   }
   const parts = [];
   const comp = planned ? did / planned : 0;
   parts.push({ l: 'Sets done', pts: Math.round(comp * 30), max: 30, t: `${did} of ${planned} sets` });
   const ratio = prevVol ? vol / prevVol : null;
-  parts.push({ l: 'Volume vs last time', pts: ratio == null ? 20 : Math.round(Math.max(0, Math.min(1, (ratio - 0.7) / 0.3)) * 30), max: 30,
+  parts.push({ l: 'Work vs last time', pts: ratio == null ? 20 : Math.round(Math.max(0, Math.min(1, (ratio - 0.7) / 0.3)) * 30), max: 30,
     t: ratio == null ? 'First time for this workout' : `${r0(vol).toLocaleString()} vs ${r0(prevVol).toLocaleString()} ${S.settings.units} (${ratio >= 1 ? '+' : ''}${r0((ratio - 1) * 100)}%)` });
   parts.push({ l: 'New records', pts: prevK || prs.length ? Math.min(15, prs.length * 5) : 10, max: 15, t: prs.length ? prs.join(', ') : 'None this time' });
   const rpe = num(w.rpe);
@@ -820,7 +830,7 @@ function evalWorkout(k) {
   const score = parts.reduce((a, p) => a + p.pts, 0);
   const tips = [];
   if (comp < 0.9) tips.push('Finish all your planned sets, or remove the ones you don’t plan to do.');
-  if (ratio != null && ratio < 0.95) tips.push('Less total weight than last time. Try adding 1–2 reps or 5 lb on your first exercise next time.');
+  if (ratio != null && ratio < 0.95) tips.push('Less total work than last time. Try adding 1–2 reps (or 5 lb) on your first exercise next time.');
   if (ratio != null && ratio >= 1.05) tips.push('More work than last time. That is how muscle grows. 💪');
   if (rpe && rpe < 7) tips.push('It felt easy. Go a little heavier next time, stopping 1–3 reps before you can’t do another.');
   if (rpe === 10) tips.push('All out every set is hard to recover from. Leave 1–2 reps in the tank most days.');
@@ -1095,7 +1105,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 workout-score';
+const APP_VERSION = '2026-12-05 bodyweight';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1920,7 +1930,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout };
 </script>
 </body>
 </html>
