@@ -25,6 +25,9 @@ def type_row(label):
             'Values': {'Enumeration': {'Value': label, 'WFSerializationType': 'WFStringSubstitutableState'}}}
 
 
+# NOTE (tested on Otis's iPhone 2026-12-05): Operator 1002 + Number 7/Unit 16 imports as
+# "is in the last 7 days", not "is today", and WFHKSampleFilteringGroupBy did not import
+# (showed Group by None). Fix those two by hand in the Shortcuts editor until confirmed.
 TODAY_ROW = {'Bounded': True, 'Operator': 1002, 'Property': 'Start Date', 'Removable': True,
              'Values': {'Number': '7', 'Unit': 16}}
 
