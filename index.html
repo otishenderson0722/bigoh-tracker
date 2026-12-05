@@ -1,0 +1,1091 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Big OH">
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>Big OH Tracker</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #181b22; --card2: #20242d; --line: #2c313c;
+    --text: #eef1f5; --muted: #9aa3b2; --accent: #2fbf7f; --accent2: #1f8a5b;
+    --warn: #f0b429; --bad: #ef5d5d; --blue: #5aa9ff;
+    --safe-top: env(safe-area-inset-top, 0px); --safe-bot: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding-top: var(--safe-top); padding-bottom: calc(70px + var(--safe-bot)); }
+  main { max-width: 640px; margin: 0 auto; padding: 12px 14px 24px; }
+  h1 { font-size: 22px; margin: 4px 0 12px; }
+  h2 { font-size: 17px; margin: 0 0 8px; }
+  h3 { font-size: 15px; margin: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .between { justify-content: space-between; }
+  .wrap { flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  .right { text-align: right; }
+  button, .btn { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; background: var(--card2);
+    color: var(--text); cursor: pointer; min-height: 42px; }
+  button.primary { background: var(--accent2); color: #fff; font-weight: 600; }
+  button.danger { background: #4a1f22; color: #ffb4b4; }
+  button.ghost { background: transparent; color: var(--blue); padding: 6px 8px; min-height: 0; }
+  button.big { width: 100%; padding: 14px; font-size: 17px; }
+  button.icon { padding: 6px 12px; min-width: 42px; }
+  button.pill { border-radius: 999px; padding: 6px 12px; min-height: 34px; font-size: 14px; }
+  button.pill.on { background: var(--accent2); color: #fff; }
+  input, select, textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--card2);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px; width: 100%; }
+  textarea { min-height: 110px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .datebar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .datebar .d { font-weight: 600; font-size: 17px; text-align: center; }
+  .bar { height: 8px; background: var(--card2); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+  .bar > i.over { background: var(--bad); }
+  .bar > i.under { background: var(--blue); }
+  .nut { font-size: 13px; }
+  .nut b { font-size: 15px; }
+  .bigcal { font-size: 34px; font-weight: 700; line-height: 1.1; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .item:first-of-type { border-top: 0; }
+  .item .name { font-weight: 500; }
+  .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--card2); color: var(--muted); }
+  .banner { background: #2c2610; color: #ffe39a; border-radius: 12px; padding: 12px; margin-bottom: 12px; font-size: 14px; }
+  .good { color: var(--accent); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { padding: 6px 4px; text-align: left; border-top: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; border-top: 0; }
+  .setrow { display: grid; grid-template-columns: 34px 1fr 1fr 38px; gap: 6px; align-items: center; margin-top: 6px; }
+  .setrow input { padding: 8px; text-align: center; }
+  .setrow .n { color: var(--muted); text-align: center; font-size: 14px; }
+  nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; background: #12151b; border-top: 1px solid var(--line);
+    display: flex; padding-bottom: var(--safe-bot); z-index: 10; }
+  nav.tabs button { flex: 1; background: none; border-radius: 0; color: var(--muted); font-size: 11px; padding: 8px 0 6px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 58px; }
+  nav.tabs button .ic { font-size: 22px; line-height: 1; }
+  nav.tabs button.on { color: var(--accent); }
+  #sheetWrap { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; z-index: 20; }
+  #sheetWrap.open { display: block; }
+  #sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 92vh; overflow-y: auto; background: var(--bg);
+    border-radius: 18px 18px 0 0; padding: 16px 14px calc(20px + var(--safe-bot)); max-width: 640px; margin: 0 auto; }
+  .sheethead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  #video { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 3/4; object-fit: cover; }
+  .scanbox { position: relative; }
+  .scanbox .aim { position: absolute; left: 10%; right: 10%; top: 42%; height: 16%; border: 3px solid var(--accent);
+    border-radius: 10px; pointer-events: none; }
+  .chart { width: 100%; height: auto; display: block; }
+  .chart text { fill: var(--muted); font-size: 11px; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + var(--safe-bot)); background: #2b3240;
+    color: #fff; padding: 10px 16px; border-radius: 99px; font-size: 14px; z-index: 30; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .star { font-size: 20px; color: var(--warn); }
+  .spacer { height: 8px; }
+  details summary { cursor: pointer; color: var(--blue); margin: 8px 0; }
+</style>
+</head>
+<body>
+<main id="view"></main>
+<nav class="tabs" id="tabs">
+  <button data-act="tab" data-tab="food"><span class="ic">🍽️</span>Food</button>
+  <button data-act="tab" data-tab="workout"><span class="ic">🏋️</span>Workout</button>
+  <button data-act="tab" data-tab="body"><span class="ic">❤️</span>Body</button>
+  <button data-act="tab" data-tab="week"><span class="ic">📅</span>Week</button>
+  <button data-act="tab" data-tab="more"><span class="ic">⚙️</span>More</button>
+</nav>
+<div id="sheetWrap"><div id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+/* =========================================================
+   Big OH Tracker: everything is saved on this device only
+   (IndexedDB in the browser). No accounts, no server.
+   ========================================================= */
+
+const NUTS = [
+  { k: 'cal',     label: 'Calories', unit: '',   goal: 'max' },
+  { k: 'protein', label: 'Protein',  unit: 'g',  goal: 'min' },
+  { k: 'carbs',   label: 'Carbs',    unit: 'g',  goal: 'target' },
+  { k: 'fat',     label: 'Fat',      unit: 'g',  goal: 'target' },
+  { k: 'fiber',   label: 'Fiber',    unit: 'g',  goal: 'min' },
+  { k: 'sugar',   label: 'Sugar',    unit: 'g',  goal: 'max' },
+  { k: 'sodium',  label: 'Sodium',   unit: 'mg', goal: 'max' },
+];
+const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+const zeroNuts = () => Object.fromEntries(NUTS.map(n => [n.k, 0]));
+
+const DEFAULT_SPLIT = [
+  { name: 'Chest & Triceps', exercises: ['Bench press', 'Incline dumbbell press', 'Cable fly', 'Dips', 'Triceps pushdown'] },
+  { name: 'Back & Biceps',   exercises: ['Lat pulldown', 'Barbell row', 'Seated cable row', 'Face pull', 'Dumbbell curl'] },
+  { name: 'Legs',            exercises: ['Squat', 'Romanian deadlift', 'Leg press', 'Leg curl', 'Calf raise'] },
+  { name: 'Shoulders & Abs', exercises: ['Overhead press', 'Lateral raise', 'Rear delt fly', 'Shrug', 'Hanging leg raise'] },
+  { name: 'Arms & Conditioning', exercises: ['Close-grip bench press', 'EZ-bar curl', 'Skull crusher', 'Hammer curl', 'Incline walk (min)'] },
+];
+
+function defaultState() {
+  return {
+    version: 1,
+    settings: {
+      goals: { cal: 2200, protein: 190, carbs: 200, fat: 70, fiber: 35, sugar: 50, sodium: 2300 },
+      units: 'lb', goalWeight: '', lastBackup: null,
+    },
+    foods: {},       // 'YYYY-MM-DD' -> [entry]
+    favorites: [],   // [food]
+    recents: [],     // [food]
+    split: JSON.parse(JSON.stringify(DEFAULT_SPLIT)),
+    workouts: {},    // 'YYYY-MM-DD' -> { day, name, exercises: [{name, sets:[{w, r}]}] }
+    body: {},        // 'YYYY-MM-DD' -> { weight, hrv, rhr }
+  };
+}
+
+/* ---------------- storage ---------------- */
+const Store = {
+  db: null,
+  async open() {
+    if (!('indexedDB' in window)) return null;
+    return new Promise((res) => {
+      try {
+        const r = indexedDB.open('bigoh', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => res(null);
+      } catch (e) { res(null); }
+    });
+  },
+  async load() {
+    this.db = await this.open();
+    if (this.db) {
+      const v = await new Promise((res) => {
+        const t = this.db.transaction('kv').objectStore('kv').get('state');
+        t.onsuccess = () => res(t.result); t.onerror = () => res(null);
+      });
+      if (v) return v;
+    }
+    try { const s = localStorage.getItem('bigoh-state'); if (s) return JSON.parse(s); } catch (e) {}
+    return null;
+  },
+  async save(state) {
+    const copy = JSON.parse(JSON.stringify(state));
+    if (this.db) {
+      await new Promise((res) => {
+        const tx = this.db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(copy, 'state');
+        tx.oncomplete = res; tx.onerror = res;
+      });
+    } else {
+      try { localStorage.setItem('bigoh-state', JSON.stringify(copy)); } catch (e) { toast('Could not save!'); }
+    }
+  },
+};
+
+let S = defaultState();
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => Store.save(S), 150);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(saveTimer); Store.save(S); } });
+
+function migrate(s) {
+  const d = defaultState();
+  s = Object.assign(d, s || {});
+  s.settings = Object.assign(defaultState().settings, s.settings || {});
+  s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
+  for (const k of ['foods', 'workouts', 'body']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+  for (const k of ['favorites', 'recents']) if (!Array.isArray(s[k])) s[k] = [];
+  if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
+  return s;
+}
+
+/* ---------------- helpers ---------------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+const numOrNull = (v) => { if (v === '' || v == null) return null; const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; };
+const r0 = (n) => Math.round(n);
+const r1 = (n) => Math.round(n * 10) / 10;
+const fmt = (n, k) => k === 'cal' || k === 'sodium' ? String(r0(n)) : String(r1(n));
+
+function dkey(d) { // local date, not UTC
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function parseKey(k) { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
+function addDays(k, n) { const d = parseKey(k); d.setDate(d.getDate() + n); return dkey(d); }
+const todayKey = () => dkey(new Date());
+function niceDate(k, opts) {
+  const t = todayKey();
+  if (k === t) return 'Today';
+  if (k === addDays(t, -1)) return 'Yesterday';
+  return parseKey(k).toLocaleDateString(undefined, opts || { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function shortDate(k) { return parseKey(k).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+function weekStart(k) { const d = parseKey(k); const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); return dkey(d); } // Monday
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+/* ---------------- UI state ---------------- */
+const UI = { tab: 'food', date: todayKey(), chart: 'weight', range: 30, weekOf: weekStart(todayKey()) };
+
+/* =========================================================
+   FOOD
+   ========================================================= */
+function entryTotals(e) {
+  const base = e.bases[e.baseIdx] || e.bases[0];
+  const out = {};
+  for (const n of NUTS) out[n.k] = num(base.per[n.k]) * num(e.amount);
+  return out;
+}
+function dayTotals(k) {
+  const t = zeroNuts();
+  for (const e of (S.foods[k] || [])) { const x = entryTotals(e); for (const n of NUTS) t[n.k] += x[n.k]; }
+  return t;
+}
+function amountLabel(e) {
+  const base = e.bases[e.baseIdx] || e.bases[0];
+  const a = r1(num(e.amount));
+  if (base.label === 'g') return a + ' g';
+  return a + ' × ' + base.label;
+}
+
+function goalBar(n, val) {
+  const g = num(S.settings.goals[n.k]);
+  if (!g) return '<div class="bar"><i style="width:0"></i></div>';
+  const pct = Math.min(100, (val / g) * 100);
+  let cls = '';
+  if (n.goal === 'max' && val > g) cls = 'over';
+  else if (n.goal === 'target' && val > g * 1.1) cls = 'over';
+  else if (n.goal === 'min' && val < g) cls = 'under';
+  return `<div class="bar"><i class="${cls}" style="width:${pct}%"></i></div>`;
+}
+
+function renderFood() {
+  const k = UI.date;
+  const tot = dayTotals(k);
+  const g = S.settings.goals;
+  const left = num(g.cal) - tot.cal;
+  const list = S.foods[k] || [];
+  const hasData = Object.keys(S.foods).length || Object.keys(S.body).length || Object.keys(S.workouts).length;
+  const lb = S.settings.lastBackup;
+  const needBackup = hasData && (!lb || (Date.now() - lb) > 7 * 864e5);
+
+  let h = dateBar();
+  if (needBackup) h += `<div class="banner">💾 Your data lives only on this phone. ${lb ? 'Last backup was ' + Math.floor((Date.now() - lb) / 864e5) + ' days ago.' : 'You have not made a backup yet.'}
+    <div class="spacer"></div><button class="primary" data-act="export">Back up now</button></div>`;
+
+  h += `<div class="card">
+    <div class="row between"><div><div class="muted small">Calories eaten</div><div class="bigcal">${r0(tot.cal)}</div></div>
+    <div class="right"><div class="muted small">Goal ${r0(num(g.cal))}</div><div class="${left < 0 ? 'bad' : 'good'}" style="font-size:20px;font-weight:600">${left < 0 ? r0(-left) + ' over' : r0(left) + ' left'}</div></div></div>
+    ${goalBar(NUTS[0], tot.cal)}
+    <div class="spacer"></div>
+    <div class="grid3">${NUTS.slice(1).map(n => `<div class="nut"><div class="muted">${n.label}</div><b>${fmt(tot[n.k], n.k)}</b><span class="muted">/${fmt(num(g[n.k]), n.k)}${n.unit}</span>${goalBar(n, tot[n.k])}</div>`).join('')}</div>
+  </div>
+  <div class="grid2" style="margin-bottom:12px">
+    <button class="primary big" data-act="addFood">＋ Add food</button>
+    <button class="big" data-act="scan">📷 Scan barcode</button>
+  </div>`;
+
+  for (const meal of MEALS) {
+    const items = list.filter(e => e.meal === meal);
+    const mc = items.reduce((s, e) => s + entryTotals(e).cal, 0);
+    h += `<div class="card"><div class="row between"><h2 style="margin:0">${meal}</h2><div class="row"><span class="muted">${r0(mc)} cal</span><button class="ghost" data-act="addFood" data-meal="${meal}">＋ Add</button></div></div>`;
+    if (!items.length) h += `<div class="muted small">Nothing yet</div>`;
+    for (const e of items) {
+      const t = entryTotals(e);
+      h += `<div class="item" data-act="editEntry" data-id="${e.id}">
+        <div class="grow"><div class="name">${esc(e.name)}</div><div class="muted small">${esc(amountLabel(e))}${e.brand ? ' · ' + esc(e.brand) : ''}</div></div>
+        <div class="right small"><b>${r0(t.cal)}</b> cal<br><span class="muted">${r1(t.protein)}g protein</span></div></div>`;
+    }
+    h += `</div>`;
+  }
+  return h;
+}
+
+function dateBar() {
+  const isToday = UI.date === todayKey();
+  return `<div class="datebar"><button class="icon" data-act="day" data-n="-1">‹</button>
+    <div class="d">${niceDate(UI.date, { weekday: 'long', month: 'short', day: 'numeric' })}${isToday ? '' : `<br><button class="ghost small" data-act="goToday">Back to today</button>`}</div>
+    <button class="icon" data-act="day" data-n="1">›</button></div>`;
+}
+
+/* ----- add food sheet ----- */
+let pendingMeal = null;
+function guessMeal() {
+  const h = new Date().getHours();
+  return h < 10 ? 'Breakfast' : h < 14 ? 'Lunch' : h < 17 ? 'Snacks' : h < 21 ? 'Dinner' : 'Snacks';
+}
+
+function openAddFood(meal) {
+  pendingMeal = meal || guessMeal();
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Add food</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="grid2"><button class="primary" data-act="scan">📷 Scan barcode</button><button data-act="manual">✏️ Type it in</button></div>
+    <label>Search your foods, or search online</label>
+    <div class="row"><input id="q" placeholder="e.g. chicken breast" autocomplete="off" enterkeyhint="search"><button data-act="searchOnline">Online</button></div>
+    <div id="results"></div>`);
+  $('#q').addEventListener('input', () => showLocalResults($('#q').value));
+  $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchOnline(); } });
+  showLocalResults('');
+}
+
+function foodRow(f, src, i) {
+  const base = f.bases[f.baseIdx || 0];
+  const c = r0(num(base.per.cal) * num(f.amount || 1));
+  return `<div class="item" data-act="pickFood" data-src="${src}" data-i="${i}">
+    <div class="grow"><div class="name">${src === 'fav' ? '<span class="star">★</span> ' : ''}${esc(f.name)}</div>
+    <div class="muted small">${f.brand ? esc(f.brand) + ' · ' : ''}${esc(amountLabel({ bases: f.bases, baseIdx: f.baseIdx || 0, amount: f.amount || 1 }))}</div></div>
+    <div class="right small"><b>${c}</b> cal</div></div>`;
+}
+
+function showLocalResults(q) {
+  q = q.trim().toLowerCase();
+  const match = (f) => !q || (f.name + ' ' + (f.brand || '')).toLowerCase().includes(q);
+  const favs = S.favorites.map((f, i) => [f, i]).filter(([f]) => match(f));
+  const favKeys = new Set(S.favorites.map(foodKey));
+  const recs = S.recents.map((f, i) => [f, i]).filter(([f]) => match(f) && !favKeys.has(foodKey(f)));
+  let h = '';
+  h += `<div class="card" style="margin-top:12px"><h3>⭐ Favorites</h3>`;
+  h += favs.length ? favs.map(([f, i]) => foodRow(f, 'fav', i)).join('') : `<div class="muted small" style="margin-top:6px">${q ? 'No match.' : 'Tap the star when you add a food to save it here.'}</div>`;
+  h += `</div><div class="card"><h3>🕘 Recent</h3>`;
+  h += recs.length ? recs.slice(0, 25).map(([f, i]) => foodRow(f, 'rec', i)).join('') : `<div class="muted small" style="margin-top:6px">${q ? 'No match. Tap “Online” to search the free food database.' : 'Foods you add will show up here.'}</div>`;
+  h += `</div>`;
+  $('#results').innerHTML = h;
+}
+
+const foodKey = (f) => (f.barcode || '') + '|' + (f.name || '').toLowerCase() + '|' + (f.brand || '').toLowerCase();
+
+/* Open Food Facts (free, no account) */
+const OFF_FIELDS = 'code,product_name,product_name_en,brands,serving_size,serving_quantity,nutriments';
+function offToFood(p) {
+  if (!p) return null;
+  const n = p.nutriments || {};
+  const pick = (keys, suf) => { for (const key of keys) { const v = n[key + suf]; if (v !== undefined && v !== '' && isFinite(parseFloat(v))) return parseFloat(v); } return null; };
+  const read = (suf) => {
+    let cal = pick(['energy-kcal'], suf);
+    if (cal == null) { const kj = pick(['energy-kj', 'energy'], suf); if (kj != null) cal = kj / 4.184; }
+    let sodium = pick(['sodium'], suf);
+    if (sodium == null) { const salt = pick(['salt'], suf); if (salt != null) sodium = salt / 2.5; }
+    const o = { cal, protein: pick(['proteins'], suf), carbs: pick(['carbohydrates'], suf), fat: pick(['fat'], suf),
+      fiber: pick(['fiber'], suf), sugar: pick(['sugars'], suf), sodium: sodium == null ? null : sodium * 1000 };
+    return o;
+  };
+  const p100 = read('_100g');
+  const pserv = read('_serving');
+  const has = (o) => o.cal != null || o.protein != null;
+  const clean = (o) => Object.fromEntries(NUTS.map(x => [x.k, o[x.k] == null ? 0 : r1(o[x.k])]));
+  const qty = parseFloat(p.serving_quantity);
+  const bases = [];
+  if (has(pserv)) bases.push({ label: 'serving' + (p.serving_size ? ' (' + p.serving_size + ')' : ''), per: clean(pserv) });
+  else if (has(p100) && qty > 0) bases.push({ label: 'serving (' + (p.serving_size || qty + ' g') + ')', per: clean(Object.fromEntries(NUTS.map(x => [x.k, p100[x.k] == null ? null : p100[x.k] * qty / 100]))) });
+  if (has(p100)) bases.push({ label: 'g', per: Object.fromEntries(NUTS.map(x => [x.k, p100[x.k] == null ? 0 : Math.round(p100[x.k] / 100 * 10000) / 10000])) });
+  if (!bases.length) bases.push({ label: 'serving', per: zeroNuts() });
+  const name = (p.product_name || p.product_name_en || '').trim() || 'Unnamed product';
+  return { name, brand: (p.brands || '').split(',')[0].trim(), barcode: p.code || '', bases, baseIdx: 0, amount: bases[0].label === 'g' ? 100 : 1, missing: !has(pserv) && !has(p100) };
+}
+
+async function lookupBarcode(code) {
+  const tries = [code];
+  if (/^\d{12}$/.test(code)) tries.push('0' + code);
+  if (/^0\d{12}$/.test(code)) tries.push(code.slice(1));
+  for (const c of tries) {
+    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(c)}.json?fields=${OFF_FIELDS}`);
+    if (!r.ok && r.status !== 404) throw new Error('HTTP ' + r.status);
+    const j = await r.json().catch(() => null);
+    if (j && j.status === 1 && j.product) { j.product.code = j.product.code || c; return offToFood(j.product); }
+  }
+  return null;
+}
+
+let lastOnline = [];
+async function searchOnline() {
+  const q = ($('#q') && $('#q').value.trim()) || '';
+  if (!q) { toast('Type a food name first'); return; }
+  const box = $('#results');
+  box.innerHTML = `<div class="card muted">Searching the free food database…</div>`;
+  try {
+    const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=25&fields=${OFF_FIELDS}`;
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    lastOnline = (j.products || []).map(offToFood).filter(f => f && !f.missing);
+    if (!$('#results')) return;
+    $('#results').innerHTML = `<div class="card" style="margin-top:12px"><h3>🌐 Online results</h3>${lastOnline.length ? lastOnline.map((f, i) => foodRow(f, 'online', i)).join('') : '<div class="muted small" style="margin-top:6px">Nothing found. Try fewer words, scan the barcode, or type it in.</div>'}
+      <div class="muted small" style="margin-top:8px">From Open Food Facts, a free food database. Always check the numbers against the label.</div></div>`;
+  } catch (e) {
+    if ($('#results')) $('#results').innerHTML = `<div class="card">Could not reach the food database. Check your internet, or tap “Type it in”.</div>`;
+  }
+}
+
+/* ----- confirm / edit a food ----- */
+let draft = null; // { food, entryId? }
+function openConfirm(food, entryId) {
+  draft = { food: JSON.parse(JSON.stringify(food)), entryId: entryId || null };
+  const f = draft.food;
+  f.baseIdx = f.baseIdx || 0;
+  if (f.amount == null) f.amount = 1;
+  const meal = f.meal || pendingMeal || guessMeal();
+  const isFav = S.favorites.some(x => foodKey(x) === foodKey(f));
+  const manual = !!f.manual;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${entryId ? 'Edit food' : 'Add food'}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    ${f.missing ? '<div class="banner">This product has no nutrition info in the free database. Please type the numbers from the label below.</div>' : ''}
+    <label>Food name</label><input id="fName" value="${esc(f.name)}" placeholder="e.g. Greek yogurt">
+    <div class="grid2">
+      <div><label>How much</label><input id="fAmt" type="number" inputmode="decimal" step="any" value="${esc(f.amount)}"></div>
+      <div><label>Measured in</label><select id="fBase">${f.bases.map((b, i) => `<option value="${i}" ${i === f.baseIdx ? 'selected' : ''}>${b.label === 'g' ? 'grams' : esc(b.label)}</option>`).join('')}</select></div>
+    </div>
+    <label>Meal</label><select id="fMeal">${MEALS.map(m => `<option ${m === meal ? 'selected' : ''}>${m}</option>`).join('')}</select>
+    <div class="card" style="margin-top:12px"><div id="fTotal"></div></div>
+    <details ${manual || f.missing ? 'open' : ''}><summary>Nutrition numbers (tap to check or fix)</summary>
+      <div id="fPerWrap"></div>
+    </details>
+    <label class="row" style="color:var(--text);font-size:16px;margin:12px 0"><input id="fFav" type="checkbox" style="width:22px;height:22px" ${isFav ? 'checked' : ''}> <span>⭐ Save to favorites</span></label>
+    <button class="primary big" data-act="saveFood">${entryId ? 'Save changes' : 'Add to ' + esc(meal)}</button>
+    ${entryId ? '<div class="spacer"></div><button class="danger big" data-act="deleteEntry">Delete this food</button>' : ''}`);
+  const upd = () => { f.amount = num($('#fAmt').value); f.baseIdx = +$('#fBase').value; renderPerFields(); renderDraftTotal(); };
+  $('#fAmt').addEventListener('input', upd);
+  $('#fBase').addEventListener('change', () => {
+    // switching measure: pick a sensible amount
+    const nb = f.bases[+$('#fBase').value];
+    $('#fAmt').value = nb.label === 'g' ? 100 : 1; upd();
+  });
+  $('#fMeal').addEventListener('change', () => { if (!entryId) $('[data-act=saveFood]').textContent = 'Add to ' + $('#fMeal').value; });
+  renderPerFields(); renderDraftTotal();
+}
+function renderPerFields() {
+  const f = draft.food; const b = f.bases[f.baseIdx];
+  const lbl = b.label === 'g' ? '100 g' : '1 ' + b.label;
+  const mult = b.label === 'g' ? 100 : 1;
+  $('#fPerWrap').innerHTML = `<div class="muted small">Numbers for <b>${esc(lbl)}</b>:</div>
+    ${b.label !== 'g' ? `<label>Serving size name</label><input id="fLbl" value="${esc(b.label)}" placeholder="e.g. 1 cup">` : ''}
+    <div class="grid2">${NUTS.map(n => `<div><label>${n.label}${n.unit ? ' (' + n.unit + ')' : ''}</label><input data-per="${n.k}" type="number" inputmode="decimal" step="any" value="${b.per[n.k] ? r1(b.per[n.k] * mult) : ''}" placeholder="0"></div>`).join('')}</div>`;
+  $$('[data-per]').forEach(inp => inp.addEventListener('input', () => {
+    b.per[inp.dataset.per] = num(inp.value) / mult; renderDraftTotal();
+  }));
+  const l = $('#fLbl'); if (l) l.addEventListener('input', () => { b.label = l.value.trim() || 'serving'; });
+}
+function renderDraftTotal() {
+  const t = entryTotals(draft.food);
+  $('#fTotal').innerHTML = `<div class="row between"><b>This adds</b><b>${r0(t.cal)} cal</b></div>
+    <div class="muted small">Protein ${r1(t.protein)}g · Carbs ${r1(t.carbs)}g · Fat ${r1(t.fat)}g · Fiber ${r1(t.fiber)}g · Sugar ${r1(t.sugar)}g · Sodium ${r0(t.sodium)}mg</div>`;
+}
+function saveDraft() {
+  const f = draft.food;
+  f.name = $('#fName').value.trim() || 'Food';
+  f.amount = num($('#fAmt').value);
+  if (f.amount <= 0) { toast('Enter how much you ate'); return; }
+  f.baseIdx = +$('#fBase').value;
+  f.meal = $('#fMeal').value;
+  delete f.missing;
+  const k = UI.date;
+  S.foods[k] = S.foods[k] || [];
+  if (draft.entryId) {
+    const i = S.foods[k].findIndex(e => e.id === draft.entryId);
+    if (i >= 0) S.foods[k][i] = Object.assign({}, f, { id: draft.entryId });
+  } else {
+    S.foods[k].push(Object.assign({}, f, { id: uid() }));
+  }
+  // remember
+  const mem = { name: f.name, brand: f.brand || '', barcode: f.barcode || '', bases: f.bases, baseIdx: f.baseIdx, amount: f.amount, manual: !!f.manual };
+  const key = foodKey(mem);
+  S.recents = [mem].concat(S.recents.filter(x => foodKey(x) !== key)).slice(0, 60);
+  const wantFav = $('#fFav').checked;
+  const fi = S.favorites.findIndex(x => foodKey(x) === key);
+  if (wantFav && fi < 0) S.favorites.push(mem);
+  else if (wantFav && fi >= 0) S.favorites[fi] = mem;
+  else if (!wantFav && fi >= 0) S.favorites.splice(fi, 1);
+  S.favorites.sort((a, b) => a.name.localeCompare(b.name));
+  save(); closeSheet(); render();
+  toast(draft.entryId ? 'Saved' : 'Added ' + f.name);
+}
+
+/* ----- barcode scanner ----- */
+let scanner = null;
+function loadZXing() {
+  if (window.ZXing) return Promise.resolve();
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'zxing.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+}
+async function openScan() {
+  if (!pendingMeal) pendingMeal = guessMeal();
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Scan barcode</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="scanbox"><video id="video" playsinline muted autoplay></video><div class="aim"></div></div>
+    <div id="scanMsg" class="muted small" style="margin:8px 0">Starting camera… Hold the barcode inside the green box.</div>
+    <label>No camera? Type the barcode numbers</label>
+    <div class="row"><input id="codeIn" type="text" inputmode="numeric" placeholder="e.g. 0123456789012"><button data-act="codeGo">Look up</button></div>`);
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('#scanMsg').textContent = 'This browser cannot open the camera here. Open the app from your Home Screen (see the More tab for steps), or type the numbers below.';
+    return;
+  }
+  try {
+    const video = $('#video');
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    if (!$('#video')) { stream.getTracks().forEach(t => t.stop()); return; }
+    video.srcObject = stream; await video.play().catch(() => {});
+    scanner = { stream, stop: false };
+    $('#scanMsg').textContent = 'Hold the barcode inside the green box. Hold steady, about 6 inches away.';
+    let detector = null;
+    if ('BarcodeDetector' in window) {
+      try {
+        const fm = await BarcodeDetector.getSupportedFormats();
+        if (fm.includes('ean_13')) detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'].filter(x => fm.includes(x)) });
+      } catch (e) { detector = null; }
+    }
+    if (detector) {
+      const loop = async () => {
+        if (!scanner || scanner.stop) return;
+        try { const codes = await detector.detect(video); if (codes.length) return gotCode(codes[0].rawValue); } catch (e) {}
+        setTimeout(loop, 200);
+      };
+      loop();
+    } else {
+      await loadZXing();
+      const hints = new Map();
+      const F = ZXing.BarcodeFormat;
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+      const reader = new ZXing.MultiFormatReader(); reader.setHints(hints);
+      const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const loop = () => {
+        if (!scanner || scanner.stop) return;
+        const vw = video.videoWidth, vh = video.videoHeight;
+        if (vw && vh) {
+          // decode the middle band of the picture (where the green box is)
+          const cw = Math.min(vw, 960); const scale = cw / vw; const bandH = Math.round(vh * 0.4);
+          canvas.width = cw; canvas.height = Math.round(bandH * scale);
+          ctx.drawImage(video, 0, Math.round(vh * 0.3), vw, bandH, 0, 0, canvas.width, canvas.height);
+          try {
+            const src = new ZXing.HTMLCanvasElementLuminanceSource(canvas);
+            const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(src));
+            const res = reader.decodeWithState(bmp);
+            if (res) return gotCode(res.getText());
+          } catch (e) { /* not found in this frame */ }
+        }
+        setTimeout(loop, 120);
+      };
+      loop();
+    }
+  } catch (e) {
+    const m = $('#scanMsg');
+    if (m) m.innerHTML = e && e.name === 'NotAllowedError'
+      ? 'Camera permission was blocked. On iPhone: open <b>Settings → Safari → Camera</b> and choose <b>Allow</b> (or Ask), then try again. You can also type the numbers below.'
+      : 'Could not start the camera. You can type the barcode numbers below.';
+  }
+}
+function stopScan() {
+  if (scanner) { scanner.stop = true; scanner.stream && scanner.stream.getTracks().forEach(t => t.stop()); scanner = null; }
+}
+async function gotCode(code) {
+  stopScan();
+  if (navigator.vibrate) navigator.vibrate(60);
+  code = String(code).replace(/\D/g, '');
+  const known = S.favorites.concat(S.recents).find(f => f.barcode && (f.barcode === code || f.barcode.replace(/^0/, '') === code.replace(/^0/, '')));
+  if (known) { openConfirm(Object.assign({}, known, { meal: pendingMeal })); return; }
+  const m = $('#scanMsg'); if (m) m.textContent = 'Found ' + code + '. Looking it up…';
+  try {
+    const food = await lookupBarcode(code);
+    if (food) { food.meal = pendingMeal; openConfirm(food); }
+    else {
+      toast('Not in the free database. Type it in once and star it.');
+      openConfirm({ name: '', brand: '', barcode: code, bases: [{ label: 'serving', per: zeroNuts() }], baseIdx: 0, amount: 1, manual: true, missing: true, meal: pendingMeal });
+    }
+  } catch (e) {
+    toast('No internet. Type it in instead.');
+    openConfirm({ name: '', brand: '', barcode: code, bases: [{ label: 'serving', per: zeroNuts() }], baseIdx: 0, amount: 1, manual: true, meal: pendingMeal });
+  }
+}
+
+/* =========================================================
+   WORKOUT
+   ========================================================= */
+function lastWorkoutBefore(k) {
+  const keys = Object.keys(S.workouts).filter(x => x < k).sort();
+  return keys.length ? S.workouts[keys[keys.length - 1]] : null;
+}
+function lastSetsFor(name, k) {
+  const keys = Object.keys(S.workouts).filter(x => x < k).sort().reverse();
+  const nm = name.trim().toLowerCase();
+  for (const x of keys) {
+    const ex = (S.workouts[x].exercises || []).find(e => e.name.trim().toLowerCase() === nm && e.sets.some(s => s.r || s.w));
+    if (ex) return { date: x, sets: ex.sets.filter(s => s.r || s.w) };
+  }
+  return null;
+}
+const setsText = (sets) => sets.map(s => `${s.w || 0}×${s.r || 0}`).join(', ');
+
+function renderWorkout() {
+  const k = UI.date;
+  const w = S.workouts[k];
+  let h = dateBar();
+  if (!w) {
+    const last = lastWorkoutBefore(k);
+    const next = last && last.day != null ? (last.day + 1) % S.split.length : 0;
+    h += `<div class="card"><h2>Start a workout</h2><div class="muted small" style="margin-bottom:8px">${last ? 'Last time you did <b>' + esc(last.name) + '</b>. Up next is highlighted.' : 'Pick today’s day of your split.'}</div>
+      ${S.split.map((d, i) => `<button class="${i === next ? 'primary' : ''} big" style="margin-bottom:8px;text-align:left" data-act="startWorkout" data-i="${i}">Day ${i + 1}: ${esc(d.name)}</button>`).join('')}
+      <button class="big" data-act="startWorkout" data-i="-1">Other / extra workout</button>
+      <div class="muted small" style="margin-top:8px">Change your days and exercises in the More tab.</div></div>`;
+    // recent history
+    const keys = Object.keys(S.workouts).filter(x => x <= todayKey()).sort().reverse().slice(0, 8);
+    if (keys.length) h += `<div class="card"><h2>Recent workouts</h2>${keys.map(x => `<div class="item" data-act="gotoDate" data-k="${x}"><div class="grow">${esc(S.workouts[x].name)}</div><div class="muted small">${niceDate(x)}</div></div>`).join('')}</div>`;
+    return h;
+  }
+  let vol = 0, sets = 0;
+  for (const ex of w.exercises) for (const s of ex.sets) { if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); } }
+  h += `<div class="card"><div class="row between"><h2 style="margin:0">${esc(w.name)}</h2><button class="ghost" data-act="renameWorkout">Rename</button></div>
+    <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div></div>`;
+  w.exercises.forEach((ex, ei) => {
+    const last = lastSetsFor(ex.name, k);
+    h += `<div class="card"><div class="row between"><h3>${esc(ex.name)}</h3><button class="ghost" data-act="exMenu" data-ei="${ei}">•••</button></div>
+      <div class="muted small">${last ? 'Last time (' + shortDate(last.date) + '): ' + setsText(last.sets) : 'First time logging this one.'}</div>
+      <div class="setrow muted small" style="margin-top:8px"><div class="n">Set</div><div class="n">Weight (${S.settings.units})</div><div class="n">Reps</div><div></div></div>
+      ${ex.sets.map((s, si) => `<div class="setrow"><div class="n">${si + 1}</div>
+        <input type="number" inputmode="decimal" step="any" data-set="w" data-ei="${ei}" data-si="${si}" value="${s.w ?? ''}" placeholder="${last && last.sets[si] ? esc(last.sets[si].w) : ''}">
+        <input type="number" inputmode="numeric" step="1" data-set="r" data-ei="${ei}" data-si="${si}" value="${s.r ?? ''}" placeholder="${last && last.sets[si] ? esc(last.sets[si].r) : ''}">
+        <button class="icon" data-act="delSet" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`).join('')}
+      <button class="ghost" style="margin-top:6px" data-act="addSet" data-ei="${ei}">＋ Add set</button></div>`;
+  });
+  h += `<button class="big" data-act="addExercise">＋ Add exercise</button><div class="spacer"></div>
+    <label>Notes</label><textarea id="wNotes" style="min-height:70px" placeholder="How did it feel? Cardio? Anything to remember.">${esc(w.notes || '')}</textarea>
+    <div class="spacer"></div><button class="danger big" data-act="deleteWorkout">Delete this workout</button>`;
+  return h;
+}
+
+function startWorkout(i) {
+  const k = UI.date;
+  let name = 'Extra workout', exercises = [];
+  if (i >= 0) { name = 'Day ' + (i + 1) + ': ' + S.split[i].name; exercises = S.split[i].exercises.slice(); }
+  S.workouts[k] = { day: i >= 0 ? i : null, name, notes: '', exercises: exercises.map(n => {
+    const last = lastSetsFor(n, k);
+    const count = last ? last.sets.length : 3;
+    return { name: n, sets: Array.from({ length: count }, () => ({ w: '', r: '' })) };
+  }) };
+  save(); render();
+}
+
+function updateWorkoutStats() {
+  const w = S.workouts[UI.date]; if (!w || !$('#wStats')) return;
+  let vol = 0, sets = 0;
+  for (const ex of w.exercises) for (const s of ex.sets) { if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); } }
+  $('#wStats').textContent = `${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume`;
+}
+
+/* =========================================================
+   BODY (weight, HRV, resting heart rate)
+   ========================================================= */
+const METRICS = {
+  weight: { label: 'Weight', unit: () => S.settings.units, better: 'down' },
+  hrv: { label: 'HRV', unit: () => 'ms', better: 'up' },
+  rhr: { label: 'Resting HR', unit: () => 'bpm', better: 'down' },
+};
+function series(metric, fromKey, toKey) {
+  return Object.keys(S.body).filter(k => k >= fromKey && k <= toKey && S.body[k][metric] != null && S.body[k][metric] !== '')
+    .sort().map(k => ({ k, v: num(S.body[k][metric]) }));
+}
+function avgOf(arr) { return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null; }
+function rollingAvg(pts, days) {
+  return pts.map((p) => {
+    const from = addDays(p.k, -(days - 1));
+    const win = pts.filter(q => q.k >= from && q.k <= p.k).map(q => q.v);
+    return { k: p.k, v: avgOf(win) };
+  });
+}
+
+function lineChart(pts, opts) {
+  const W = 340, H = 180, pl = 36, pr = 10, pt = 10, pb = 24;
+  if (!pts.length) return `<div class="muted small" style="padding:30px 0;text-align:center">No ${opts.label.toLowerCase()} entries in this time yet.</div>`;
+  const t0 = parseKey(opts.from).getTime(), t1 = parseKey(opts.to).getTime();
+  const allV = pts.map(p => p.v).concat(opts.avg ? opts.avg.map(p => p.v) : []);
+  let lo = Math.min(...allV), hi = Math.max(...allV);
+  if (hi - lo < 2) { lo -= 1; hi += 1; }
+  const padV = (hi - lo) * 0.12; lo -= padV; hi += padV;
+  const x = (k) => pl + ((parseKey(k).getTime() - t0) / Math.max(1, t1 - t0)) * (W - pl - pr);
+  const y = (v) => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label)} chart">`;
+  for (let i = 0; i <= 3; i++) {
+    const v = lo + (hi - lo) * i / 3; const yy = y(v);
+    s += `<line x1="${pl}" x2="${W - pr}" y1="${yy}" y2="${yy}" stroke="#2c313c" stroke-width="1"/><text x="${pl - 4}" y="${yy + 4}" text-anchor="end">${r0(v)}</text>`;
+  }
+  s += `<text x="${pl}" y="${H - 6}">${shortDate(opts.from)}</text><text x="${W - pr}" y="${H - 6}" text-anchor="end">${shortDate(opts.to)}</text>`;
+  const path = (arr) => arr.map((p, i) => (i ? 'L' : 'M') + x(p.k).toFixed(1) + ',' + y(p.v).toFixed(1)).join(' ');
+  if (opts.avg && opts.avg.length > 1) s += `<path d="${path(opts.avg)}" fill="none" stroke="#2fbf7f" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
+  s += `<path d="${path(pts)}" fill="none" stroke="${opts.avg ? '#5aa9ff55' : '#5aa9ff'}" stroke-width="1.5"/>`;
+  for (const p of pts) s += `<circle cx="${x(p.k).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${pts.length > 60 ? 1.8 : 3}" fill="#5aa9ff"/>`;
+  return s + '</svg>';
+}
+
+function renderBody() {
+  const k = UI.date;
+  const b = S.body[k] || {};
+  const u = S.settings.units;
+  let h = dateBar();
+  h += `<div class="card"><h2>Log for ${niceDate(k).toLowerCase() === 'today' ? 'today' : niceDate(k)}</h2>
+    <div class="grid3">
+      <div><label>Weight (${u})</label><input id="bW" type="number" inputmode="decimal" step="any" value="${b.weight ?? ''}"></div>
+      <div><label>HRV (ms)</label><input id="bH" type="number" inputmode="decimal" step="any" value="${b.hrv ?? ''}"></div>
+      <div><label>Resting HR</label><input id="bR" type="number" inputmode="numeric" step="any" value="${b.rhr ?? ''}"></div>
+    </div><div class="spacer"></div><button class="primary big" data-act="saveBody">Save</button>
+    <div class="muted small" style="margin-top:8px">Tip: weigh in the morning after the bathroom, before food. HRV and resting HR are in your Apple Health or watch app.</div></div>`;
+
+  const m = METRICS[UI.chart];
+  const to = todayKey(), from = addDays(to, -(UI.range - 1));
+  const pts = series(UI.chart, from, to);
+  const avg = UI.chart === 'weight' ? rollingAvg(series('weight', addDays(from, -7), to), 7).filter(p => p.k >= from) : null;
+  h += `<div class="card"><div class="row wrap" style="margin-bottom:8px">
+      ${Object.entries(METRICS).map(([key, mm]) => `<button class="pill ${UI.chart === key ? 'on' : ''}" data-act="chart" data-m="${key}">${mm.label}</button>`).join('')}
+    </div>
+    <div class="row wrap" style="margin-bottom:8px">${[30, 90, 365].map(r => `<button class="pill ${UI.range === r ? 'on' : ''}" data-act="range" data-r="${r}">${r === 365 ? '1 year' : r + ' days'}</button>`).join('')}</div>
+    ${lineChart(pts, { from, to, label: m.label, avg })}
+    ${UI.chart === 'weight' && pts.length ? '<div class="muted small"><span style="color:#5aa9ff">●</span> daily weigh-ins &nbsp; <span class="good">━</span> 7-day average (watch this line, not single days)</div>' : ''}
+    ${(() => {
+      if (pts.length < 2) return '';
+      const first = pts[0].v, last = pts[pts.length - 1].v, d = last - first;
+      const good = (m.better === 'down' ? d < 0 : d > 0);
+      return `<div style="margin-top:8px">Change: <b class="${d === 0 ? '' : good ? 'good' : 'warn'}">${d > 0 ? '+' : ''}${r1(d)} ${m.unit()}</b> <span class="muted small">(${shortDate(pts[0].k)} → ${shortDate(pts[pts.length - 1].k)})</span></div>`;
+    })()}
+  </div>`;
+  const keys = Object.keys(S.body).sort().reverse().slice(0, 14);
+  if (keys.length) h += `<div class="card"><h2>Recent entries</h2><table><tr><th>Date</th><th>Weight</th><th>HRV</th><th>RHR</th></tr>
+    ${keys.map(x => `<tr data-act="gotoDate" data-k="${x}" style="cursor:pointer"><td>${niceDate(x)}</td><td>${S.body[x].weight ?? '–'}</td><td>${S.body[x].hrv ?? '–'}</td><td>${S.body[x].rhr ?? '–'}</td></tr>`).join('')}</table></div>`;
+  return h;
+}
+
+/* =========================================================
+   WEEKLY SUMMARY
+   ========================================================= */
+function weekData(ws) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+  const logged = days.filter(d => (S.foods[d] || []).length);
+  const totals = logged.map(d => ({ d, t: dayTotals(d) }));
+  const avg = {};
+  for (const n of NUTS) avg[n.k] = avgOf(totals.map(x => x.t[n.k]));
+  const workouts = days.filter(d => S.workouts[d]).map(d => ({ d, w: S.workouts[d] }));
+  const wAvg = avgOf(series('weight', ws, days[6]).map(p => p.v));
+  const hrv = avgOf(series('hrv', ws, days[6]).map(p => p.v));
+  const rhr = avgOf(series('rhr', ws, days[6]).map(p => p.v));
+  return { days, logged, totals, avg, workouts, wAvg, hrv, rhr };
+}
+
+function renderWeek() {
+  const ws = UI.weekOf;
+  const W = weekData(ws), P = weekData(addDays(ws, -7));
+  const g = S.settings.goals, u = S.settings.units;
+  const end = addDays(ws, 6);
+  let h = `<div class="datebar"><button class="icon" data-act="week" data-n="-7">‹</button>
+    <div class="d">Week of ${shortDate(ws)} – ${shortDate(end)}${ws === weekStart(todayKey()) ? '<br><span class="muted small">This week</span>' : ''}</div>
+    <button class="icon" data-act="week" data-n="7">›</button></div>`;
+
+  // headline tips
+  const tips = [];
+  if (W.logged.length) {
+    const calOk = W.totals.filter(x => x.t.cal <= num(g.cal)).length;
+    const proOk = W.totals.filter(x => x.t.protein >= num(g.protein)).length;
+    tips.push(`${proOk >= W.logged.length * 0.7 ? '✅' : '⚠️'} Protein goal hit on <b>${proOk} of ${W.logged.length}</b> logged days. Protein protects muscle while you lose fat.`);
+    tips.push(`${calOk >= W.logged.length * 0.7 ? '✅' : '⚠️'} Stayed at or under calories on <b>${calOk} of ${W.logged.length}</b> logged days.`);
+  } else tips.push('No food logged this week yet.');
+  tips.push(`${W.workouts.length >= 4 ? '✅' : '🏋️'} <b>${W.workouts.length}</b> workout${W.workouts.length === 1 ? '' : 's'} this week (plan: ${S.split.length}).`);
+  if (W.wAvg != null && P.wAvg != null) {
+    const d = W.wAvg - P.wAvg, pct = d / P.wAvg * 100;
+    let note = '';
+    if (pct < -1) note = ' That is fast. Losing more than 1% a week can cost muscle; think about eating a little more.';
+    else if (pct <= -0.25) note = ' Great pace for losing fat and keeping muscle (about 0.5–1% a week).';
+    else if (pct < 0.25) note = ' About flat. If this lasts 2+ weeks, trim about 150–200 calories a day.';
+    else note = ' Up a bit. One week can be water; watch next week.';
+    tips.push(`⚖️ Average weight <b>${r1(W.wAvg)} ${u}</b>, <b class="${d <= 0 ? 'good' : 'warn'}">${d > 0 ? '+' : ''}${r1(d)} ${u}</b> vs last week (${r1(pct)}%).${note}`);
+  } else if (W.wAvg != null) tips.push(`⚖️ Average weight <b>${r1(W.wAvg)} ${u}</b>. Log weight next week too to see your trend.`);
+  h += `<div class="card"><h2>Summary</h2>${tips.map(t => `<div style="margin:6px 0">${t}</div>`).join('')}</div>`;
+
+  // nutrition averages
+  h += `<div class="card"><h2>Daily averages</h2><div class="muted small" style="margin-bottom:6px">Based on ${W.logged.length} day${W.logged.length === 1 ? '' : 's'} with food logged</div>
+    <table><tr><th></th><th>Avg</th><th>Goal</th><th>Last wk</th></tr>
+    ${NUTS.map(n => {
+      const a = W.avg[n.k], gg = num(g[n.k]);
+      let cls = '';
+      if (a != null && gg) { if (n.goal === 'min') cls = a >= gg ? 'good' : 'warn'; else if (n.goal === 'max') cls = a <= gg ? 'good' : 'bad'; }
+      return `<tr><td>${n.label}</td><td class="${cls}"><b>${a == null ? '–' : fmt(a, n.k)}</b></td><td class="muted">${fmt(gg, n.k)}${n.unit}</td><td class="muted">${P.avg[n.k] == null ? '–' : fmt(P.avg[n.k], n.k)}</td></tr>`;
+    }).join('')}</table></div>`;
+
+  // day by day
+  const maxCal = Math.max(num(g.cal), ...W.days.map(d => dayTotals(d).cal), 1);
+  h += `<div class="card"><h2>Day by day</h2>${W.days.map(d => {
+    const t = dayTotals(d); const has = (S.foods[d] || []).length;
+    return `<div style="margin:8px 0" data-act="gotoDate" data-k="${d}"><div class="row between small"><span>${parseKey(d).toLocaleDateString(undefined, { weekday: 'short' })} ${S.workouts[d] ? '🏋️' : ''}</span>
+      <span class="muted">${has ? r0(t.cal) + ' cal · ' + r0(t.protein) + 'g protein' : 'not logged'}</span></div>
+      <div class="bar"><i class="${t.cal > num(g.cal) ? 'over' : ''}" style="width:${has ? t.cal / maxCal * 100 : 0}%"></i></div></div>`;
+  }).join('')}</div>`;
+
+  // workouts
+  h += `<div class="card"><h2>Workouts</h2>${W.workouts.length ? W.workouts.map(({ d, w }) => {
+    let sets = 0, vol = 0; for (const ex of w.exercises) for (const s of ex.sets) if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); }
+    return `<div class="item" data-act="gotoDate" data-k="${d}" data-to="workout"><div class="grow">${esc(w.name)}<div class="muted small">${sets} sets · ${r0(vol).toLocaleString()} ${u} volume</div></div><div class="muted small">${parseKey(d).toLocaleDateString(undefined, { weekday: 'short' })}</div></div>`;
+  }).join('') : '<div class="muted small">No workouts logged.</div>'}</div>`;
+
+  // recovery
+  const cmp = (a, b, better, unit) => a == null ? '–' : `<b>${r0(a)} ${unit}</b>${b != null ? ` <span class="small ${((a - b) * (better === 'up' ? 1 : -1)) >= 0 ? 'good' : 'warn'}">(${a - b > 0 ? '+' : ''}${r0(a - b)} vs last wk)</span>` : ''}`;
+  h += `<div class="card"><h2>Recovery</h2>
+    <div>HRV average: ${cmp(W.hrv, P.hrv, 'up', 'ms')}</div>
+    <div>Resting heart rate average: ${cmp(W.rhr, P.rhr, 'down', 'bpm')}</div>
+    <div class="muted small" style="margin-top:6px">HRV going down and resting heart rate going up for several days can mean you need more sleep, food, or a lighter day.</div></div>`;
+  return h;
+}
+
+/* =========================================================
+   MORE (goals, split, backup, help)
+   ========================================================= */
+function renderMore() {
+  const g = S.settings.goals;
+  const lb = S.settings.lastBackup;
+  let h = `<h1>More</h1>
+  <div class="card"><h2>💾 Backup</h2>
+    <div class="muted small">Everything is saved only on this phone. If you delete the app or clear Safari data, it is gone. Make a backup about once a week and save it to Files or iCloud Drive.</div>
+    <div style="margin:8px 0">Last backup: <b>${lb ? new Date(lb).toLocaleDateString() : 'never'}</b></div>
+    <div class="grid2"><button class="primary" data-act="export">Back up now</button><button data-act="import">Restore a backup</button></div>
+    <div class="spacer"></div><button class="big" data-act="exportCsv">Export food log as spreadsheet (CSV)</button>
+    <input type="file" id="importFile" accept=".json,application/json" style="display:none">
+    <div class="muted small" style="margin-top:8px" id="persistMsg"></div>
+  </div>
+
+  <div class="card"><h2>🎯 Daily goals</h2>
+    <div class="muted small">For losing fat while building muscle: eat a little under maintenance (about 300–500 calories less), and get about 0.8–1 g of protein per pound of goal body weight.</div>
+    <div class="grid2">${NUTS.map(n => `<div><label>${n.label}${n.unit ? ' (' + n.unit + ')' : ''} ${n.goal === 'max' ? 'max' : n.goal === 'min' ? 'at least' : ''}</label><input data-goal="${n.k}" type="number" inputmode="decimal" value="${esc(g[n.k])}"></div>`).join('')}</div>
+    <div class="grid2"><div><label>Goal weight</label><input id="goalW" type="number" inputmode="decimal" value="${esc(S.settings.goalWeight)}"></div>
+    <div><label>Units</label><select id="units"><option value="lb" ${S.settings.units === 'lb' ? 'selected' : ''}>Pounds (lb)</option><option value="kg" ${S.settings.units === 'kg' ? 'selected' : ''}>Kilograms (kg)</option></select></div></div>
+    <div class="spacer"></div><button class="primary big" data-act="saveGoals">Save goals</button>
+  </div>
+
+  <div class="card"><h2>🏋️ My 5-day split</h2>
+    <div class="muted small">Change the name of each day and its exercises (one exercise per line).</div>
+    ${S.split.map((d, i) => `<label>Day ${i + 1} name</label><input data-split-name="${i}" value="${esc(d.name)}">
+      <label>Day ${i + 1} exercises</label><textarea data-split-ex="${i}">${esc(d.exercises.join('\n'))}</textarea>`).join('')}
+    <div class="spacer"></div><button class="primary big" data-act="saveSplit">Save split</button>
+  </div>
+
+  <div class="card"><h2>📱 Put this app on your Home Screen</h2>
+    <ol style="padding-left:20px;margin:6px 0">
+      <li>Open this page in <b>Safari</b>.</li>
+      <li>Tap the <b>Share</b> button (square with an arrow pointing up).</li>
+      <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
+      <li>Tap <b>Add</b>. Always open the app from that new icon.</li>
+    </ol>
+    <div class="muted small">Opening it from the Home Screen keeps your data safest. The first time you scan, tap <b>Allow</b> when it asks for the camera.</div>
+  </div>
+
+  <div class="card"><h2>⭐ Favorites (${S.favorites.length})</h2>
+    ${S.favorites.length ? S.favorites.map((f, i) => `<div class="item"><div class="grow">${esc(f.name)}<div class="muted small">${esc(f.brand || '')}</div></div><button class="icon" data-act="delFav" data-i="${i}">✕</button></div>`).join('') : '<div class="muted small">None yet.</div>'}
+  </div>
+
+  <div class="card"><h2>Danger zone</h2><button class="danger big" data-act="wipe">Erase all data on this phone</button></div>
+  <div class="muted small" style="text-align:center;margin:10px 0">Big OH Tracker · private, free, no account · food data from Open Food Facts</div>`;
+  setTimeout(async () => {
+    const el = $('#persistMsg'); if (!el || !navigator.storage || !navigator.storage.persisted) return;
+    const p = await navigator.storage.persisted();
+    el.textContent = p ? '🔒 This phone has marked your data as “keep”.' : '';
+  }, 0);
+  return h;
+}
+
+function exportBackup() {
+  const data = JSON.stringify(Object.assign({ app: 'bigoh-tracker', exported: new Date().toISOString() }, S), null, 1);
+  const name = `bigoh-backup-${todayKey()}.json`;
+  shareOrDownload(data, name, 'application/json').then((ok) => {
+    if (ok) { S.settings.lastBackup = Date.now(); save(); render(); toast('Backup ready. Save it to Files or iCloud Drive.'); }
+  });
+}
+async function shareOrDownload(text, name, type) {
+  const file = new File([text], name, { type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  return true;
+}
+function exportCsv() {
+  const rows = [['date', 'meal', 'food', 'brand', 'amount', 'unit', ...NUTS.map(n => n.k + (n.unit ? '_' + n.unit : ''))]];
+  for (const d of Object.keys(S.foods).sort()) for (const e of S.foods[d]) {
+    const t = entryTotals(e); const b = e.bases[e.baseIdx] || e.bases[0];
+    rows.push([d, e.meal, e.name, e.brand || '', r1(num(e.amount)), b.label === 'g' ? 'grams' : b.label, ...NUTS.map(n => fmt(t[n.k], n.k))]);
+  }
+  const csv = rows.map(r => r.map(c => /[",\n]/.test(String(c)) ? '"' + String(c).replace(/"/g, '""') + '"' : c).join(',')).join('\n');
+  shareOrDownload(csv, `bigoh-food-${todayKey()}.csv`, 'text/csv');
+}
+function importBackup(file) {
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const j = JSON.parse(rd.result);
+      if (!j || (j.app !== 'bigoh-tracker' && !j.foods)) throw new Error('not a backup');
+      if (!confirm('Replace everything in the app with this backup? (Your current data will be replaced.)')) return;
+      delete j.app; delete j.exported;
+      S = migrate(j); save(); render(); toast('Backup restored');
+    } catch (e) { alert('That file is not a Big OH backup.'); }
+  };
+  rd.readAsText(file);
+}
+
+/* =========================================================
+   SHEET + RENDER + EVENTS
+   ========================================================= */
+function openSheet(html) { stopScan(); $('#sheet').innerHTML = html; $('#sheetWrap').classList.add('open'); $('#sheet').scrollTop = 0; }
+function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; }
+$('#sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
+
+function render() {
+  const v = { food: renderFood, workout: renderWorkout, body: renderBody, week: renderWeek, more: renderMore }[UI.tab];
+  $('#view').innerHTML = v();
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === UI.tab));
+}
+
+const actions = {
+  tab: (el) => { UI.tab = el.dataset.tab; if (UI.tab === 'week') UI.weekOf = weekStart(UI.date); render(); window.scrollTo(0, 0); },
+  day: (el) => { UI.date = addDays(UI.date, +el.dataset.n); render(); },
+  goToday: () => { UI.date = todayKey(); render(); },
+  gotoDate: (el) => { UI.date = el.dataset.k; if (el.dataset.to) UI.tab = el.dataset.to; else if (UI.tab === 'week') UI.tab = 'food'; render(); window.scrollTo(0, 0); },
+  week: (el) => { UI.weekOf = addDays(UI.weekOf, +el.dataset.n); render(); },
+  addFood: (el) => openAddFood(el.dataset.meal),
+  scan: () => openScan(),
+  manual: () => openConfirm({ name: ($('#q') && $('#q').value.trim()) || '', brand: '', barcode: '', bases: [{ label: 'serving', per: zeroNuts() }], baseIdx: 0, amount: 1, manual: true }),
+  searchOnline: () => searchOnline(),
+  pickFood: (el) => {
+    const i = +el.dataset.i;
+    const f = el.dataset.src === 'fav' ? S.favorites[i] : el.dataset.src === 'rec' ? S.recents[i] : lastOnline[i];
+    if (f) openConfirm(Object.assign({}, f, { meal: pendingMeal }));
+  },
+  saveFood: () => saveDraft(),
+  editEntry: (el) => {
+    const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id);
+    if (e) openConfirm(e, e.id);
+  },
+  deleteEntry: () => {
+    S.foods[UI.date] = (S.foods[UI.date] || []).filter(e => e.id !== draft.entryId);
+    save(); closeSheet(); render(); toast('Deleted');
+  },
+  closeSheet: () => closeSheet(),
+  codeGo: () => { const c = ($('#codeIn').value || '').replace(/\D/g, ''); if (c.length >= 6) gotCode(c); else toast('Type the numbers under the barcode'); },
+  // workout
+  startWorkout: (el) => startWorkout(+el.dataset.i),
+  addSet: (el) => {
+    const ex = S.workouts[UI.date].exercises[+el.dataset.ei];
+    const prev = ex.sets[ex.sets.length - 1];
+    ex.sets.push({ w: prev ? prev.w : '', r: '' }); save(); render();
+  },
+  delSet: (el) => { S.workouts[UI.date].exercises[+el.dataset.ei].sets.splice(+el.dataset.si, 1); save(); render(); },
+  addExercise: () => {
+    const n = prompt('Exercise name?'); if (!n || !n.trim()) return;
+    const last = lastSetsFor(n, UI.date);
+    S.workouts[UI.date].exercises.push({ name: n.trim(), sets: Array.from({ length: last ? last.sets.length : 3 }, () => ({ w: '', r: '' })) });
+    save(); render();
+  },
+  exMenu: (el) => {
+    const ei = +el.dataset.ei; const w = S.workouts[UI.date]; const ex = w.exercises[ei];
+    openSheet(`<div class="sheethead"><h2 style="margin:0">${esc(ex.name)}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+      <button class="big" data-act="exMove" data-ei="${ei}" data-d="-1">Move up</button><div class="spacer"></div>
+      <button class="big" data-act="exMove" data-ei="${ei}" data-d="1">Move down</button><div class="spacer"></div>
+      <button class="big" data-act="exRename" data-ei="${ei}">Rename</button><div class="spacer"></div>
+      <button class="danger big" data-act="exDelete" data-ei="${ei}">Remove from this workout</button>`);
+  },
+  exMove: (el) => {
+    const a = S.workouts[UI.date].exercises; const i = +el.dataset.ei; const j = i + +el.dataset.d;
+    if (j >= 0 && j < a.length) { [a[i], a[j]] = [a[j], a[i]]; save(); }
+    closeSheet(); render();
+  },
+  exRename: (el) => {
+    const ex = S.workouts[UI.date].exercises[+el.dataset.ei];
+    const n = prompt('New name', ex.name); if (n && n.trim()) { ex.name = n.trim(); save(); }
+    closeSheet(); render();
+  },
+  exDelete: (el) => { S.workouts[UI.date].exercises.splice(+el.dataset.ei, 1); save(); closeSheet(); render(); },
+  renameWorkout: () => { const w = S.workouts[UI.date]; const n = prompt('Workout name', w.name); if (n && n.trim()) { w.name = n.trim(); save(); render(); } },
+  deleteWorkout: () => { if (confirm('Delete this whole workout?')) { delete S.workouts[UI.date]; save(); render(); } },
+  // body
+  saveBody: () => {
+    const rec = { weight: numOrNull($('#bW').value), hrv: numOrNull($('#bH').value), rhr: numOrNull($('#bR').value) };
+    if (rec.weight == null && rec.hrv == null && rec.rhr == null) delete S.body[UI.date];
+    else S.body[UI.date] = rec;
+    save(); render(); toast('Saved');
+  },
+  chart: (el) => { UI.chart = el.dataset.m; render(); },
+  range: (el) => { UI.range = +el.dataset.r; render(); },
+  // more
+  export: () => exportBackup(),
+  exportCsv: () => exportCsv(),
+  import: () => $('#importFile').click(),
+  saveGoals: () => {
+    $$('[data-goal]').forEach(i => { S.settings.goals[i.dataset.goal] = num(i.value); });
+    S.settings.goalWeight = $('#goalW').value; S.settings.units = $('#units').value;
+    save(); render(); toast('Goals saved');
+  },
+  saveSplit: () => {
+    S.split = S.split.map((d, i) => ({
+      name: ($(`[data-split-name="${i}"]`).value || '').trim() || 'Day ' + (i + 1),
+      exercises: $(`[data-split-ex="${i}"]`).value.split('\n').map(s => s.trim()).filter(Boolean),
+    }));
+    save(); render(); toast('Split saved');
+  },
+  delFav: (el) => { S.favorites.splice(+el.dataset.i, 1); save(); render(); },
+  wipe: () => {
+    if (!confirm('Erase ALL food, workouts and body data on this phone? This cannot be undone.')) return;
+    if (!confirm('Are you sure? Make a backup first if you might want it.')) return;
+    S = defaultState(); save(); render(); toast('Erased');
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = actions[el.dataset.act];
+  if (fn) { e.preventDefault(); fn(el, e); }
+});
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.set) {
+    const w = S.workouts[UI.date]; if (!w) return;
+    const s = w.exercises[+t.dataset.ei].sets[+t.dataset.si];
+    s[t.dataset.set] = t.value === '' ? '' : num(t.value);
+    save(); updateWorkoutStats();
+  } else if (t.id === 'wNotes') {
+    S.workouts[UI.date].notes = t.value; save();
+  } else if (t.id === 'importFile' && t.files[0]) {
+    importBackup(t.files[0]); t.value = '';
+  }
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.set) {
+    const w = S.workouts[UI.date]; if (!w) return;
+    const s = w.exercises[+t.dataset.ei].sets[+t.dataset.si];
+    s[t.dataset.set] = t.value === '' ? '' : num(t.value);
+    save(); updateWorkoutStats();
+  }
+});
+
+/* ---------------- start ---------------- */
+(async function init() {
+  S = migrate(await Store.load());
+  render();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  // When the app comes back after midnight, move to the new day
+  let lastToday = todayKey();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
+  });
+})();
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData };
+</script>
+</body>
+</html>
