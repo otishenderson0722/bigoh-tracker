@@ -183,6 +183,9 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   // 11. Water
   await page.click('[data-act=water][data-n="16"]'); await page.click('[data-act=water][data-n="16"]');
   check('Water: two taps of +16 oz = 32 oz', (await page.evaluate(() => window.__bigoh.S.water[window.__bigoh.UI.date])) === 32);
+  await page.click('[data-act=water][data-n="1"]'); await page.click('[data-act=water][data-n="1"]'); await page.click('[data-act=water][data-n="-1"]');
+  check('Water fine tune: +1 +1 −1 = 33 oz', (await page.evaluate(() => window.__bigoh.S.water[window.__bigoh.UI.date])) === 33);
+  await page.click('[data-act=water][data-n="-1"]');
   // 12. Today checklist + streak
   check('Today checklist shows a food streak', (await page.innerHTML('#todayCard')).includes('<b>1</b>-day food streak'), await page.innerHTML('#todayCard'));
   // 13. Save a meal, then add it in one tap

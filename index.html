@@ -1197,7 +1197,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 supp-list';
+const APP_VERSION = '2026-12-05 water';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1358,7 +1358,8 @@ function waterCard(k) {
   const w = num(S.water[k]), g = num(S.settings.waterGoal);
   return `<div class="card" id="waterCard"><div class="row between"><h2 style="margin:0">💧 Water</h2><div><b>${r0(w)}</b><span class="muted"> / ${r0(g)} oz</span></div></div>
     ${g ? `<div class="bar"><i class="${w >= g ? '' : 'under'}" style="width:${Math.min(100, w / g * 100)}%"></i></div>` : ''}
-    <div class="row wrap" style="margin-top:10px">${[8, 16, 24, 32].map(n => `<button class="pill" data-act="water" data-n="${n}">＋${n} oz</button>`).join('')}<button class="pill" data-act="water" data-n="-8">−8</button></div></div>`;
+    <div class="row wrap" style="margin-top:10px">${[8, 16, 24, 32].map(n => `<button class="pill" data-act="water" data-n="${n}">＋${n} oz</button>`).join('')}<button class="pill" data-act="water" data-n="-8">−8</button></div>
+    <div class="row" style="margin-top:8px;gap:8px;align-items:center"><span class="muted small">Fine tune:</span><button class="pill" data-act="water" data-n="-1" aria-label="minus 1 ounce">−1</button><button class="pill" data-act="water" data-n="1" aria-label="plus 1 ounce">＋1</button><button class="pill" data-act="waterSet">✏️ Type amount</button></div></div>`;
 }
 
 /* =========================================================
@@ -1673,6 +1674,7 @@ const actions = {
   },
 
   // food extras
+  waterSet: () => { const k = UI.date; const v = prompt('Total water today (oz)', r0(num(S.water[k]))); if (v == null || v.trim() === '' || !(num(v) >= 0)) return; S.water[k] = num(v); if (!S.water[k]) delete S.water[k]; save(); render(); },
   water: (el) => { const k = UI.date; S.water[k] = Math.max(0, num(S.water[k]) + +el.dataset.n); if (!S.water[k]) delete S.water[k]; save(); render(); },
   copyDay: () => {
     const y = S.foods[addDays(UI.date, -1)] || [];
