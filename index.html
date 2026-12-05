@@ -275,6 +275,8 @@ function entryTotals(e) {
   for (const n of NUTS) out[n.k] = num(base.per[n.k]) * num(e.amount);
   return out;
 }
+// A food with no numbers at all (e.g. typed in without filling the label)
+function isBlankFood(f) { return !(f.bases || []).some(b => NUTS.some(n => num(b.per && b.per[n.k]) > 0)); }
 function dayTotals(k) {
   const t = zeroNuts();
   for (const e of (S.foods[k] || [])) { const x = entryTotals(e); for (const n of NUTS) t[n.k] += x[n.k]; }
@@ -335,8 +337,9 @@ function renderFood() {
     if (!items.length) h += `<div class="muted small">Nothing yet</div>`;
     for (const e of items) {
       const t = entryTotals(e);
-      h += `<div class="item" data-act="editEntry" data-id="${e.id}">
-        <div class="grow"><div class="name">${esc(e.name)}</div><div class="muted small">${esc(amountLabel(e))}${e.brand ? ' · ' + esc(e.brand) : ''}</div></div>
+      const blank = isBlankFood(e);
+      h += `<div class="item" data-act="${blank ? 'fixEntry' : 'editEntry'}" data-id="${e.id}">
+        <div class="grow"><div class="name">${esc(e.name)}</div><div class="muted small">${esc(amountLabel(e))}${e.brand ? ' · ' + esc(e.brand) : ''}</div>${blank ? '<div class="small bad">⚠️ No nutrition numbers. Tap to fix</div>' : ''}</div>
         <div class="right small"><b>${r0(t.cal)}</b> cal<br><span class="muted">${r1(t.protein)}g protein</span></div></div>`;
     }
     h += `</div>`;
@@ -359,6 +362,7 @@ function guessMeal() {
 }
 
 let addTarget = null; // null = food log, 'recipe' = recipe builder
+let fixId = null; // a blank logged entry being replaced
 function openAddFood(meal) {
   pendingMeal = meal || pendingMeal || guessMeal();
   openSheet(`<div class="sheethead"><h2 style="margin:0">${addTarget === 'recipe' ? 'Add ingredient' : 'Add food'}</h2><button class="ghost" data-act="${addTarget === 'recipe' ? 'backToRecipe' : 'closeSheet'}">${addTarget === 'recipe' ? '‹ Back to recipe' : 'Close'}</button></div>
@@ -385,7 +389,7 @@ function showLocalResults(q) {
   const match = (f) => !q || (f.name + ' ' + (f.brand || '')).toLowerCase().includes(q);
   const favs = S.favorites.map((f, i) => [f, i]).filter(([f]) => match(f));
   const favKeys = new Set(S.favorites.map(foodKey));
-  const recs = S.recents.map((f, i) => [f, i]).filter(([f]) => match(f) && !favKeys.has(foodKey(f)));
+  const recs = S.recents.map((f, i) => [f, i]).filter(([f]) => match(f) && !favKeys.has(foodKey(f)) && !isBlankFood(f));
   let h = '';
   if (addTarget !== 'recipe') {
     const meals = S.meals.map((m, i) => [m, i]).filter(([m]) => !q || m.name.toLowerCase().includes(q));
@@ -579,6 +583,7 @@ function saveDraft() {
     const i = S.foods[k].findIndex(e => e.id === draft.entryId);
     if (i >= 0) S.foods[k][i] = Object.assign({}, f, { id: draft.entryId });
   } else {
+    if (draft.replaceId) S.foods[k] = S.foods[k].filter(e => e.id !== draft.replaceId);
     S.foods[k].push(Object.assign({}, f, { id: uid() }));
   }
   // remember
@@ -1405,7 +1410,7 @@ document.addEventListener('visibilitychange', () => {
    SHEET + RENDER + EVENTS
    ========================================================= */
 function openSheet(html) { stopScan(); $('#sheet').innerHTML = html; $('#sheetWrap').classList.add('open'); $('#sheet').scrollTop = 0; }
-function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; }
+function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; fixId = null; }
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
 
 function render() {
@@ -1541,8 +1546,29 @@ const actions = {
   pickFood: (el) => {
     const i = +el.dataset.i;
     const f = el.dataset.src === 'fav' ? S.favorites[i] : el.dataset.src === 'rec' ? S.recents[i] : el.dataset.src === 'basic' ? (lastBasic[i] && basicFood(lastBasic[i])) : lastOnline[i];
-    if (f) openConfirm(Object.assign({}, f, { meal: pendingMeal }));
+    if (!f) return;
+    const pick = Object.assign({}, f, { meal: pendingMeal });
+    const old = fixId && (S.foods[UI.date] || []).find(x => x.id === fixId);
+    if (old) { // keep the weight from the blank entry it replaces
+      const ob = old.bases[old.baseIdx] || old.bases[0];
+      const gi = (pick.bases || []).findIndex(x => x.label === 'g');
+      if (ob && ob.label === 'g' && gi >= 0) { pick.baseIdx = gi; pick.amount = r1(num(old.amount)); delete pick.fresh; }
+      pick.meal = old.meal;
+      openConfirm(pick, null);
+      draft.replaceId = old.id;
+      return;
+    }
+    openConfirm(pick);
   },
+  fixEntry: (el) => {
+    const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id);
+    if (!e) return;
+    openAddFood(e.meal);
+    fixId = e.id;
+    const q = $('#q'); q.value = e.name; showLocalResults(e.name);
+    $('#results').insertAdjacentHTML('afterbegin', `<div class="banner">“${esc(e.name)}” was saved with no numbers. Pick the matching food below and it will replace it. <button class="ghost" data-act="editEntryId" data-id="${e.id}">Or type the numbers myself</button></div>`);
+  },
+  editEntryId: (el) => { const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id); if (e) openConfirm(e, e.id); },
   saveFood: () => saveDraft(),
   addGrams: () => {
     const f = draft.food, b = f.bases[f.baseIdx];

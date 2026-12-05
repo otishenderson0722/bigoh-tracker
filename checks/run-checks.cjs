@@ -186,6 +186,21 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('A typed-in food with no numbers shows a warning', await page.isVisible('text=This food has no nutrition numbers yet'));
   await page.click('[data-act=closeSheet]');
 
+  // 14a2. A blank entry saved earlier (like Otis's 0-cal chicken breast) can be fixed in place
+  await page.evaluate(() => { const B = window.__bigoh; (B.S.foods[B.UI.date] = B.S.foods[B.UI.date] || []).push({ id: 'blank1', name: 'Chicken breast', brand: '', barcode: '', meal: 'Lunch', bases: [{ label: 'g', per: { cal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0 } }], baseIdx: 0, amount: 144, manual: true }); B.S.recents.unshift({ name: 'Chicken breast', brand: '', barcode: '', bases: [{ label: 'g', per: { cal: 0 } }], baseIdx: 0, amount: 144 }); B.render(); });
+  check('A logged food with no numbers says so', await page.isVisible('text=No nutrition numbers. Tap to fix'));
+  const fBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  await page.click('[data-act=fixEntry]');
+  await page.waitForSelector('#basicList .item', { timeout: 5000 }).catch(() => {});
+  check('Fixing it searches by its name and hides the blank recent', (await page.$$eval('#results [data-src=rec] .name', els => els.filter(e => e.textContent.trim() === 'Chicken breast').length)) === 0);
+  await page.click('#basicList .item .name:text-is("Chicken, breast, meat only, cooked, roasted")');
+  check('It keeps the 144 g weight', (await page.inputValue('#fAmt')) === '144', await page.inputValue('#fAmt'));
+  await page.click('[data-act=saveFood]');
+  const fAfter = await page.evaluate(() => { const B = window.__bigoh; return { cal: B.dayTotals(B.UI.date).cal, blank: (B.S.foods[B.UI.date] || []).some(e => e.id === 'blank1') }; });
+  check('The blank entry is replaced by real numbers (+238 cal)', !fAfter.blank && Math.round(fAfter.cal - fBefore) === 238, fAfter);
+  await page.click('.item >> text=Chicken, breast, meat only, cooked, roasted');
+  await page.click('[data-act=deleteEntry]');
+
   // 14b. Typed-in food, then switch to grams with the kitchen scale
   const oBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
   await page.click('[data-act=addFood] >> nth=0');
