@@ -374,6 +374,16 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const bk = await page.evaluate(() => JSON.stringify(window.__bigoh.S));
   check('Supplements are part of the backup', bk.includes('"supps"') && bk.includes('"suppLog"'));
 
+  // 18c. Quick sets outside a workout
+  await page.click('nav [data-tab=workout]');
+  await page.click('[data-act=quickAdd][data-name=""]');
+  await page.fill('#qkName', 'Pushups'); await page.fill('#qkR', '20'); await page.click('[data-act=quickSave]');
+  await page.click('[data-act=quickAdd][data-name="Pushups"]');
+  await page.fill('#qkR', '15'); await page.click('[data-act=quickSave]');
+  check('Quick sets add up without a workout (35 reps)', await page.isVisible('#quickCard >> text=35 reps today'));
+  await page.click('#quickCard [data-act=quickDel] >> nth=1');
+  check('Tapping a quick set removes it', await page.isVisible('#quickCard >> text=20 reps today'));
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));

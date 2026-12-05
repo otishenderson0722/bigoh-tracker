@@ -156,6 +156,7 @@ function defaultState() {
     body: {},        // 'YYYY-MM-DD' -> { weight, hrv, rhr }
     supps: [],       // vitamins/supplements: [{id, name, dose, time, off}]
     suppLog: {},     // 'YYYY-MM-DD' -> { suppId: true }
+    quick: {},       // quick sets outside a workout: 'YYYY-MM-DD' -> [{id, name, w, r}]
   };
 }
 
@@ -230,7 +231,7 @@ function migrate(s) {
   s = Object.assign(d, s || {});
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
-  for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+  for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
   for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
   return s;
@@ -736,7 +737,7 @@ const setsText = (sets) => sets.map(s => `${s.w || 0}×${s.r || 0}`).join(', ');
 function renderWorkout() {
   const k = UI.date;
   const w = S.workouts[k];
-  let h = dateBar();
+  let h = dateBar() + quickCard(k);
   if (!w) {
     const last = lastWorkoutBefore(k);
     const next = last && last.day != null ? (last.day + 1) % S.split.length : 0;
@@ -844,6 +845,38 @@ function scoreCard(e) {
   return `<div class="card" id="scoreCard"><div class="row between"><h2 style="margin:0">🏁 ${e.grade}</h2><div class="bigcal">${e.score}<span class="muted small">/100</span></div></div>
     ${e.parts.map(p => `<div style="margin-top:8px"><div class="row between small"><span>${p.l}</span><span class="muted">${p.pts}/${p.max}</span></div><div class="bar"><i style="width:${p.pts / p.max * 100}%"></i></div><div class="muted small">${esc(p.t)}</div></div>`).join('')}
     ${e.tips.length ? `<div style="margin-top:10px">${e.tips.map(t => `<div class="small" style="margin-top:4px">• ${esc(t)}</div>`).join('')}</div>` : ''}</div>`;
+}
+
+/* Quick sets: extra sets any time of day (e.g. morning push-ups), not part of a workout */
+function quickNames() {
+  const seen = new Map();
+  for (const d of Object.keys(S.quick).sort().reverse().slice(0, 60)) for (const q of S.quick[d]) if (!seen.has(q.name.toLowerCase())) seen.set(q.name.toLowerCase(), q.name);
+  return [...seen.values()].slice(0, 8);
+}
+function quickCard(k) {
+  const list = S.quick[k] || [];
+  const names = quickNames();
+  const groups = {};
+  for (const q of list) (groups[q.name] = groups[q.name] || []).push(q);
+  let h = `<div class="card" id="quickCard"><div class="row between"><h2 style="margin:0">⚡ Quick sets</h2><button class="ghost" data-act="quickAdd" data-name="">＋ New</button></div>`;
+  if (!list.length && !names.length) h += `<div class="muted small">Extra sets outside a workout, like push-ups when you wake up. Tap ＋ New.</div>`;
+  for (const [n, qs] of Object.entries(groups)) {
+    const tot = qs.reduce((a, q) => a + num(q.r), 0);
+    const st = streak(d => (S.quick[d] || []).some(q => q.name.toLowerCase() === n.toLowerCase()));
+    h += `<div style="margin-top:8px"><div class="row between"><b>${esc(n)}</b><span class="small">${tot} reps today${st > 1 ? ` · 🔥 ${st} days` : ''}</span></div>
+      <div class="row wrap" style="gap:6px;margin-top:4px">${qs.map(q => `<button class="pill" data-act="quickDel" data-id="${q.id}">${num(q.w) > 0 ? q.w + '×' : ''}${q.r} ✕</button>`).join('')}</div></div>`;
+  }
+  if (names.length) h += `<div class="row wrap" style="gap:6px;margin-top:10px">${names.map(n => `<button class="pill" data-act="quickAdd" data-name="${esc(n)}">＋ ${esc(n)}</button>`).join('')}</div>`;
+  return h + '</div>';
+}
+function openQuick(name) {
+  const last = Object.keys(S.quick).sort().reverse().map(d => (S.quick[d] || []).filter(q => q.name.toLowerCase() === (name || '').toLowerCase()).pop()).find(Boolean);
+  openSheet(`<div class="sheethead"><h2 style="margin:0">⚡ Quick set</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <label>Exercise</label><input id="qkName" value="${esc(name || '')}" placeholder="e.g. Pushups">
+    <div class="grid2"><div><label>Reps</label><input id="qkR" type="number" inputmode="numeric" placeholder="${last ? esc(last.r) : ''}"></div>
+    <div><label>Weight (${S.settings.units}, optional)</label><input id="qkW" type="number" inputmode="decimal" step="any" placeholder="blank = bodyweight" value="${last && num(last.w) > 0 ? esc(last.w) : ''}"></div></div>
+    <div class="spacer"></div><button class="primary big" data-act="quickSave">Save set</button>`);
+  setTimeout(() => { const f = name ? $('#qkR') : $('#qkName'); if (f) f.focus(); }, 50);
 }
 
 function startWorkout(i) {
@@ -1106,7 +1139,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 records';
+const APP_VERSION = '2026-12-05 quick-sets';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1818,6 +1851,19 @@ const actions = {
     closeSheet(); render();
   },
   exDelete: (el) => { S.workouts[UI.date].exercises.splice(+el.dataset.ei, 1); save(); closeSheet(); render(); },
+  quickAdd: (el) => openQuick(el.dataset.name),
+  quickSave: () => {
+    const name = $('#qkName').value.trim(), r = num($('#qkR').value);
+    if (!name) { toast('Type the exercise'); return; }
+    if (!(r > 0)) { toast('Type how many reps'); return; }
+    const k = UI.date; (S.quick[k] = S.quick[k] || []).push({ id: uid(), name, w: num($('#qkW').value) || '', r });
+    save(); closeSheet(); render(); toast(`${name}: ${r} reps saved`);
+  },
+  quickDel: (el) => {
+    const k = UI.date; S.quick[k] = (S.quick[k] || []).filter(q => q.id !== el.dataset.id);
+    if (!S.quick[k].length) delete S.quick[k];
+    save(); render();
+  },
   finishWorkout: () => {
     const w = S.workouts[UI.date];
     if (!num(w.minutes) && w.startedAt && UI.date === todayKey()) w.minutes = Math.min(240, Math.round((Date.now() - w.startedAt) / 60000));
