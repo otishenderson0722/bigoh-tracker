@@ -57,3 +57,4 @@ Underlying USDA data is public domain.
 ## Regenerating
 
 `scripts/build.sh` re-exports the dataset from the live TempoLife database.
+- Added 'Salt, table' (USDA FDC 173468: 38,758 mg sodium per 100 g), which the source dataset lacked.
