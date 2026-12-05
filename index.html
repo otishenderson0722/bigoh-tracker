@@ -739,6 +739,7 @@ const METRICS = {
   weight: { label: 'Weight', unit: () => S.settings.units, better: 'down' },
   hrv: { label: 'HRV', unit: () => 'ms', better: 'up' },
   rhr: { label: 'Resting HR', unit: () => 'bpm', better: 'down' },
+  steps: { label: 'Steps', unit: () => 'steps', better: 'up' },
   waist: { label: 'Waist', unit: () => lenUnit(), better: 'down', src: 'measure' },
   chest: { label: 'Chest', unit: () => lenUnit(), better: 'up', src: 'measure' },
   arms: { label: 'Arms', unit: () => lenUnit(), better: 'up', src: 'measure' },
@@ -796,7 +797,9 @@ function renderBody() {
       <div><label>HRV (ms)</label><input id="bH" type="number" inputmode="decimal" step="any" value="${b.hrv ?? ''}"></div>
       <div><label>Resting HR</label><input id="bR" type="number" inputmode="numeric" step="any" value="${b.rhr ?? ''}"></div>
     </div><div class="spacer"></div><button class="primary big" data-act="saveBody">Save</button>
-    <div class="muted small" style="margin-top:8px">Tip: weigh in the morning after the bathroom, before food. HRV and resting HR are in your Apple Health or watch app.</div></div>`;
+    ${b.steps != null ? `<div class="muted small" style="margin-top:8px">👣 Steps: <b>${Math.round(b.steps).toLocaleString()}</b></div>` : ''}
+    <div class="spacer"></div><button class="big" data-act="healthImport">⌚ Get today's Garmin / Health data</button>
+    <div class="muted small" style="margin-top:8px">Tip: weigh in the morning after the bathroom, before food. The Garmin button works after you set up the “Big OH Health” Shortcut (steps in the More tab).</div></div>`;
 
   const m = METRICS[UI.chart];
   const to = todayKey(), from = addDays(to, -(UI.range - 1));
@@ -827,8 +830,8 @@ function renderBody() {
     <div id="photoGrid" style="margin-top:10px"><div class="muted small">Loading…</div></div></div>`;
   setTimeout(fillPhotoGrid, 0);
   const keys = Object.keys(S.body).sort().reverse().slice(0, 14);
-  if (keys.length) h += `<div class="card"><h2>Recent entries</h2><table><tr><th>Date</th><th>Weight</th><th>HRV</th><th>RHR</th></tr>
-    ${keys.map(x => `<tr data-act="gotoDate" data-k="${x}" style="cursor:pointer"><td>${niceDate(x)}</td><td>${S.body[x].weight ?? '–'}</td><td>${S.body[x].hrv ?? '–'}</td><td>${S.body[x].rhr ?? '–'}</td></tr>`).join('')}</table></div>`;
+  if (keys.length) h += `<div class="card"><h2>Recent entries</h2><table><tr><th>Date</th><th>Weight</th><th>HRV</th><th>RHR</th><th>Steps</th></tr>
+    ${keys.map(x => `<tr data-act="gotoDate" data-k="${x}" style="cursor:pointer"><td>${niceDate(x)}</td><td>${S.body[x].weight ?? '–'}</td><td>${S.body[x].hrv ?? '–'}</td><td>${S.body[x].rhr ?? '–'}</td><td>${S.body[x].steps != null ? Math.round(S.body[x].steps).toLocaleString() : '–'}</td></tr>`).join('')}</table></div>`;
   return h;
 }
 
@@ -845,7 +848,8 @@ function weekData(ws) {
   const wAvg = avgOf(series('weight', ws, days[6]).map(p => p.v));
   const hrv = avgOf(series('hrv', ws, days[6]).map(p => p.v));
   const rhr = avgOf(series('rhr', ws, days[6]).map(p => p.v));
-  return { days, logged, totals, avg, workouts, wAvg, hrv, rhr };
+  const steps = avgOf(series('steps', ws, days[6]).map(p => p.v));
+  return { days, logged, totals, avg, workouts, wAvg, hrv, rhr, steps };
 }
 
 function renderWeek() {
@@ -908,6 +912,7 @@ function renderWeek() {
   h += `<div class="card"><h2>Recovery</h2>
     <div>HRV average: ${cmp(W.hrv, P.hrv, 'up', 'ms')}</div>
     <div>Resting heart rate average: ${cmp(W.rhr, P.rhr, 'down', 'bpm')}</div>
+    <div>Steps per day: ${cmp(W.steps, P.steps, 'up', 'steps')}</div>
     <div class="muted small" style="margin-top:6px">HRV going down and resting heart rate going up for several days can mean you need more sleep, food, or a lighter day.</div></div>`;
   return h;
 }
@@ -949,6 +954,11 @@ function renderMore() {
   </div>
 
   <div class="card"><h2>📚 Exercise library</h2><div class="muted small">${'870+'} exercises with pictures and how-to steps. Search by name, muscle, or equipment.</div><div class="spacer"></div><button class="big" data-act="library">Open the exercise library</button></div>
+
+  <div class="card"><h2>⌚ Garmin watch → this app</h2>
+    <div class="muted small">Garmin can't talk to this app directly. But Garmin Connect can send data to Apple Health, and an iPhone Shortcut can pass it from Health into this app. One-time setup steps are in your Claude chat. After that: run the Shortcut (or let it run by itself each morning), open this app, go to the Body tab, and tap <b>Get today's Garmin / Health data</b>.</div>
+    <div class="spacer"></div><button class="big" data-act="healthImport">⌚ Get today's Garmin / Health data</button>
+  </div>
 
   <div class="card"><h2>⏰ Reminders</h2>
     <div class="muted small">Pop-up alerts from a web app need an outside server, which would break “private”. Instead, add free daily reminders to your iPhone Calendar. Tap a button, then tap <b>Add All</b>. You can change the time later in the Calendar app.</div>
@@ -1269,6 +1279,61 @@ function persistSplitInputs() {
     exercises: $(`[data-split-ex="${i}"]`).value.split('\n').map(s => s.trim()).filter(Boolean),
   }));
 }
+
+/* =========================================================
+   GARMIN / APPLE HEALTH IMPORT
+   The "Big OH Health" iPhone Shortcut reads Apple Health (where Garmin
+   Connect syncs) and copies one line like:
+   BIGOH date=2026-12-05 weight=268.4 lb rhr=58 count/min hrv=42 ms steps=8,432
+   The app reads that line from the clipboard (or from ?weight=..&rhr=.. in the link).
+   ========================================================= */
+function parseHealthText(txt) {
+  txt = String(txt || '');
+  if (!/BIGOH/i.test(txt)) return null;
+  const out = {};
+  const dm = txt.match(/date\s*=\s*(\d{4})-(\d{1,2})-(\d{1,2})/i);
+  if (dm) out.date = dm[1] + '-' + dm[2].padStart(2, '0') + '-' + dm[3].padStart(2, '0');
+  for (const key of ['weight', 'rhr', 'hrv', 'steps']) {
+    const m = txt.match(new RegExp(key + '\\s*=\\s*(-?[\\d.,]+)\\s*([a-zA-Z]*)', 'i'));
+    if (!m) continue;
+    let raw = m[1];
+    if (key === 'steps' || /,\d{3}(\D|$)/.test(raw)) raw = raw.replace(/,/g, ''); else raw = raw.replace(',', '.');
+    let v = parseFloat(raw);
+    if (!isFinite(v) || v <= 0) continue;
+    const unit = (m[2] || '').toLowerCase();
+    if (key === 'weight') {
+      if (S.settings.units === 'lb' && unit === 'kg') v = v * 2.20462;
+      if (S.settings.units === 'kg' && (unit === 'lb' || unit === 'lbs')) v = v / 2.20462;
+      v = Math.round(v * 10) / 10;
+    } else v = Math.round(v);
+    out[key] = v;
+  }
+  return out;
+}
+function applyHealth(d) {
+  const k = d.date || todayKey();
+  const got = ['weight', 'rhr', 'hrv', 'steps'].filter(x => d[x] != null);
+  if (!got.length) return 0;
+  const rec = Object.assign({}, S.body[k] || {});
+  for (const x of got) rec[x] = d[x];
+  S.body[k] = rec; save();
+  const names = { weight: 'weight', rhr: 'resting HR', hrv: 'HRV', steps: 'steps' };
+  toast('Imported ' + got.map(x => names[x]).join(', ') + (k === todayKey() ? '' : ' for ' + shortDate(k)));
+  return got.length;
+}
+async function healthImport() {
+  let txt = '';
+  try { if (navigator.clipboard && navigator.clipboard.readText) txt = await navigator.clipboard.readText(); } catch (e) { txt = ''; }
+  const d = parseHealthText(txt);
+  if (d && applyHealth(d)) { UI.date = d.date || todayKey(); UI.tab = 'body'; render(); return; }
+  openSheet(`<div class="sheethead"><h2 style="margin:0">⌚ Garmin / Health data</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="muted small">${d ? 'The Shortcut ran, but Apple Health had no weight, HRV, resting HR, or steps for today yet. Sync your watch in the Garmin Connect app, then run the Shortcut again.' : 'I could not find Big OH Health data to paste. First run the <b>Big OH Health</b> Shortcut (button below), then come back and tap the Garmin button again. If iPhone asks, tap <b>Allow Paste</b>.'}</div>
+    <div class="spacer"></div><a class="btn" style="display:block;text-align:center;text-decoration:none" href="shortcuts://run-shortcut?name=Big%20OH%20Health">▶️ Run the Big OH Health Shortcut now</a>
+    <div class="muted small" style="margin-top:6px">After it runs, come back to this app and tap the Garmin button again.</div>
+    <label>Or paste it here yourself</label><textarea id="healthTxt" style="min-height:70px" placeholder="BIGOH date=… weight=… rhr=… hrv=… steps=…"></textarea>
+    <div class="spacer"></div><button class="primary big" data-act="healthPaste">Import</button>
+    <div class="muted small" style="margin-top:8px">How to set up the Shortcut: More tab → “Garmin watch → this app”.</div>`);
+}
 /* =========================================================
    SHEET + RENDER + EVENTS
    ========================================================= */
@@ -1283,6 +1348,12 @@ function render() {
 }
 
 const actions = {
+  healthImport: () => healthImport(),
+  healthPaste: () => {
+    const d = parseHealthText($('#healthTxt').value);
+    if (d && applyHealth(d)) { UI.date = d.date || todayKey(); UI.tab = 'body'; closeSheet(); render(); }
+    else toast('That text has no Big OH Health data in it');
+  },
 
   // food extras
   water: (el) => { const k = UI.date; S.water[k] = Math.max(0, num(S.water[k]) + +el.dataset.n); if (!S.water[k]) delete S.water[k]; save(); render(); },
@@ -1452,8 +1523,10 @@ const actions = {
   deleteWorkout: () => { if (confirm('Delete this whole workout?')) { delete S.workouts[UI.date]; save(); render(); } },
   // body
   saveBody: () => {
+    const old = S.body[UI.date] || {};
     const rec = { weight: numOrNull($('#bW').value), hrv: numOrNull($('#bH').value), rhr: numOrNull($('#bR').value) };
-    if (rec.weight == null && rec.hrv == null && rec.rhr == null) delete S.body[UI.date];
+    if (old.steps != null) rec.steps = old.steps;
+    if (rec.weight == null && rec.hrv == null && rec.rhr == null && rec.steps == null) delete S.body[UI.date];
     else S.body[UI.date] = rec;
     save(); render(); toast('Saved');
   },
@@ -1513,6 +1586,15 @@ document.addEventListener('input', (e) => {
 /* ---------------- start ---------------- */
 (async function init() {
   S = migrate(await Store.load());
+  try {
+    const q = new URLSearchParams(location.search);
+    if (['weight', 'rhr', 'hrv', 'steps'].some(x => q.has(x))) {
+      const line = 'BIGOH ' + ['date', 'weight', 'rhr', 'hrv', 'steps'].filter(x => q.has(x)).map(x => x + '=' + q.get(x)).join(' ');
+      const d = parseHealthText(line);
+      if (d && applyHealth(d)) { UI.tab = 'body'; UI.date = d.date || todayKey(); }
+      history.replaceState(null, '', location.pathname);
+    }
+  } catch (e) {}
   render();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -1522,7 +1604,7 @@ document.addEventListener('input', (e) => {
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText };
 </script>
 </body>
 </html>

@@ -250,6 +250,33 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));
   await page.click('#tabs >> text=Food');
   await page.screenshot({ path: '/home/user/fittest/food2.png', fullPage: true });
+
+  // ===== Round 3: Garmin / Apple Health import =====
+  const p1 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 weight=268.4 lb rhr=58 count/min hrv=42 ms steps=8,432'));
+  check('Reads a Shortcut line: weight 268.4, RHR 58, HRV 42, steps 8432', JSON.stringify(p1) === '{"date":"2026-12-05","weight":268.4,"rhr":58,"hrv":42,"steps":8432}', p1);
+  const p2 = await page.evaluate(() => window.__bigoh.parseHealthText('BIGOH date=2026-12-05 weight=121.7 kg rhr= hrv= steps=12345'));
+  check('Converts kg to lb and skips blank values', JSON.stringify(p2) === '{"date":"2026-12-05","weight":268.3,"steps":12345}', p2);
+  check('Ignores clipboard text that is not from the Shortcut', (await page.evaluate(() => window.__bigoh.parseHealthText('hello 123'))) === null);
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.evaluate(() => navigator.clipboard.writeText('BIGOH weight=267.9 lb rhr=57 hrv=44 steps=9,100'));
+  await page.click('#tabs >> text=Body');
+  await page.click('[data-act=healthImport]');
+  await page.waitForTimeout(300);
+  const hb = await page.evaluate(() => window.__bigoh.S.body[window.__bigoh.UI.date]);
+  check('Garmin button imports today\'s data from the clipboard', hb && hb.weight === 267.9 && hb.rhr === 57 && hb.hrv === 44 && hb.steps === 9100, hb);
+  await page.evaluate(() => navigator.clipboard.writeText('nothing here'));
+  await page.click('[data-act=healthImport]');
+  await page.waitForSelector('#healthTxt', { timeout: 3000 }).catch(() => {});
+  check('With nothing to import it shows a paste box and help', await page.isVisible('#healthTxt'));
+  await page.fill('#healthTxt', 'BIGOH weight=267.5 lb');
+  await page.click('[data-act=healthPaste]');
+  check('Pasting by hand works', (await page.evaluate(() => window.__bigoh.S.body[window.__bigoh.UI.date].weight)) === 267.5);
+  await page.goto(base + '?weight=266.8&rhr=56&steps=10000');
+  await page.waitForSelector('#tabs');
+  await page.waitForTimeout(300);
+  const ub = await page.evaluate(() => window.__bigoh.S.body[window.__bigoh.UI.date]);
+  check('Opening a link with ?weight=…&rhr=… imports it', ub && ub.weight === 266.8 && ub.rhr === 56 && ub.steps === 10000 && ub.hrv === 44, ub);
+  await page.screenshot({ path: '/home/user/fittest/body3.png', fullPage: false });
   check('No script errors', errors.length === 0, errors);
   await browser.close();
   const fails = results.filter(r => !r.ok).length;
