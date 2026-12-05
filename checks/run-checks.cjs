@@ -13,7 +13,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('dialog', d => d.accept());
+  page.on('dialog', d => d.type() === 'prompt' ? d.accept(d.defaultValue() || 'Test exercise') : d.accept());
   let offCalls = [];
   await page.route('https://world.openfoodfacts.org/**', (route) => {
     const u = route.request().url(); offCalls.push(u);
@@ -143,6 +143,113 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.waitForTimeout(400);
   check('Restoring the backup brings everything back', (await page.evaluate(() => Object.keys(window.__bigoh.S.body).length)) === 21);
 
+
+  // ===== Round 2 features =====
+  await page.click('#tabs >> text=Food');
+  // 11. Water
+  await page.click('[data-act=water][data-n="16"]'); await page.click('[data-act=water][data-n="16"]');
+  check('Water: two taps of +16 oz = 32 oz', (await page.evaluate(() => window.__bigoh.S.water[window.__bigoh.UI.date])) === 32);
+  // 12. Today checklist + streak
+  check('Today checklist shows a food streak', (await page.innerHTML('#todayCard')).includes('<b>1</b>-day food streak'), await page.innerHTML('#todayCard'));
+  // 13. Save a meal, then add it in one tap
+  await page.click('[data-act=mealMenu][data-meal=Lunch]');
+  await page.click('[data-act=saveMealAs]');
+  check('Lunch saved as a meal', (await page.evaluate(() => window.__bigoh.S.meals.length)) === 1);
+  // 14. Copy yesterday on the next day
+  await page.click('[data-act=day][data-n="1"]');
+  await page.click('[data-act=copyDay]');
+  let t2 = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date));
+  check('Copy yesterday copies all foods (327 cal)', Math.round(t2.cal) === 327, t2);
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.click('[data-act=pickMeal]');
+  t2 = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date));
+  check('Adding the saved meal adds 165 cal', Math.round(t2.cal) === 327 + 165, t2);
+  // 15. Recipe builder
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.click('[data-act=newRecipe]');
+  await page.fill('#rName', 'Turkey chili');
+  await page.fill('#rServ', '4'); await page.dispatchEvent('#rServ', 'change');
+  await page.click('[data-act=recipeAddIng]');
+  await page.click('text=✏️ Type it in');
+  await page.fill('#fName', 'Ground turkey');
+  await page.fill('[data-per="cal"]', '800'); await page.fill('[data-per="protein"]', '88');
+  await page.click('[data-act=saveFood]');
+  await page.click('[data-act=recipeAddIng]');
+  await page.click('text=✏️ Type it in');
+  await page.fill('#fName', 'Beans');
+  await page.fill('[data-per="cal"]', '400'); await page.fill('[data-per="protein"]', '24');
+  await page.click('[data-act=saveFood]');
+  const rtxt = await page.textContent('#sheet');
+  check('Recipe shows 1200 cal whole, 300 cal per serving', rtxt.includes('1200 cal') && rtxt.includes('300 cal'), rtxt.slice(0, 400));
+  await page.click('[data-act=saveRecipe]');
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.click('[data-act=pickRecipe]');
+  await page.click('[data-act=saveFood]');
+  t2 = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date));
+  check('Logging 1 serving of the recipe adds 300 cal and 28 g protein', Math.round(t2.cal) === 327 + 165 + 300 && Math.abs(t2.protein - (32.9 + 31 + 28)) < 0.2, t2);
+  await page.click('[data-act=day][data-n="-1"]');
+
+  // 16. Smart calorie goal
+  await page.evaluate(() => {
+    const S = window.__bigoh.S; const base = new Date();
+    for (let i = 21; i >= 1; i--) { const x = new Date(base); x.setDate(base.getDate() - i);
+      const k = x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+      S.foods[k] = [{ id: 'f' + i, meal: 'Lunch', name: 'Test', bases: [{ label: 'serving', per: { cal: 2500, protein: 200, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0 } }], baseIdx: 0, amount: 1 }];
+      S.body[k] = { weight: 270 - (21 - i) * 0.2, hrv: 40, rhr: 60 }; }
+    delete S.body[window.__bigoh.UI.date];
+  });
+  const sg = await page.evaluate(() => window.__bigoh.smartGoal());
+  check('Smart goal: 2500 cal/day while losing 1.4 lb/wk means ~3200 burned; for 1.5 lb/wk eat 2450', sg.ok && Math.round(sg.tdee) === 3200 && sg.target === 2450, sg);
+  await page.click('#tabs >> text=Week');
+  await page.click('[data-act=applySmart]');
+  const gl = await page.evaluate(() => window.__bigoh.S.settings.goals);
+  check('Applying the smart goal sets calories 2450 and fits carbs (2450-210*4-80*9)/4 = 223', gl.cal === 2450 && gl.carbs === 223, gl);
+  await page.screenshot({ path: '/home/user/fittest/week2.png', fullPage: true });
+
+  // 17. Measurements + photos
+  await page.click('#tabs >> text=Body');
+  await page.click('summary >> text=Body measurements');
+  await page.fill('[data-meas=waist]', '46'); await page.fill('[data-meas=arms]', '16.5');
+  await page.click('[data-act=saveMeasure]');
+  check('Measurements saved', (await page.evaluate(() => JSON.stringify(window.__bigoh.S.measure[window.__bigoh.UI.date]))) === '{"waist":46,"arms":16.5}');
+  await page.click('[data-act=chart][data-m=waist]');
+  check('Waist chart draws', (await page.$$('svg.chart circle')).length === 1);
+  await page.setInputFiles('#photoFile', __dirname + '/test-barcode.png');
+  await page.waitForSelector('#photoGrid img', { timeout: 5000 }).catch(() => {});
+  check('Progress photo saved on the phone and shown', (await page.$$('#photoGrid img')).length === 1);
+  await page.click('[data-act=viewPhoto]');
+  check('Photo opens full size', await page.isVisible('#sheet img'));
+  await page.click('[data-act=closeSheet]');
+
+  // 18. Exercise library
+  await page.click('#tabs >> text=More');
+  await page.click('[data-act=splitLib][data-i="0"]');
+  await page.waitForSelector('#libList .item');
+  await page.fill('#libQ', 'bench');
+  await page.selectOption('#libM', 'chest');
+  const libN = await page.$$eval('#libList .item', els => els.length);
+  check('Library search "bench" + chest finds exercises', libN > 5, libN);
+  await page.click('#libList .item .name:text-is("Dumbbell Bench Press")');
+  check('Exercise page shows how-to steps', await page.isVisible('text=How to do it'));
+  await page.click('[data-act=libAddSplit]');
+  check('Exercise added to Day 1 of the split', (await page.evaluate(() => window.__bigoh.S.split[0].exercises.includes('Dumbbell Bench Press'))));
+  await page.click('[data-act=closeSheet]');
+  await page.click('#tabs >> text=Workout');
+  await page.click('[data-act=addExercise]');
+  await page.waitForSelector('#libList .item');
+  await page.fill('#libQ', 'hammer curls');
+  await page.click('#libList .item >> nth=0');
+  await page.click('[data-act=libAddWorkout]');
+  check('Exercise from library added to the workout', (await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date].exercises.some(e => e.name === 'Hammer Curls'))));
+  await page.click('[data-act=exInfo][data-ei="0"]');
+  check('Info button on Barbell Bench Press opens its how-to page', await page.isVisible('#sheet >> text=How to do it'));
+  await page.click('[data-act=closeSheet]');
+
+  // 19. Reminder files are served
+  const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
+  check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));
+  await page.click('#tabs >> text=Food');
+  await page.screenshot({ path: '/home/user/fittest/food2.png', fullPage: true });
   check('No script errors', errors.length === 0, errors);
   await browser.close();
   const fails = results.filter(r => !r.ok).length;

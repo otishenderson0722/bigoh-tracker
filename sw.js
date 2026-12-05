@@ -1,9 +1,10 @@
 // Offline support. App files: try the network first (so updates show up),
 // fall back to the saved copy when there is no signal.
 // Food lookups (Open Food Facts) are never cached here.
-const CACHE = 'bigoh-v1';
+const CACHE = 'bigoh-v2';
+const IMG_CACHE = 'bigoh-exercise-images';
 const FILES = [
-  './', './index.html', './manifest.webmanifest', './zxing.min.js',
+  './', './index.html', './manifest.webmanifest', './zxing.min.js', './exercises.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
 
@@ -14,13 +15,18 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== IMG_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
+  // Exercise pictures: keep a copy after the first view so they work offline.
+  if (e.request.method === 'GET' && url.hostname === 'raw.githubusercontent.com' && url.pathname.startsWith('/yuhonas/free-exercise-db/')) {
+    e.respondWith(caches.open(IMG_CACHE).then((c) => c.match(e.request).then((hit) => hit || fetch(e.request).then((res) => { if (res.ok || res.type === 'opaque') c.put(e.request, res.clone()); return res; }))));
+    return;
+  }
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request)

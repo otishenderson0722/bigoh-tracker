@@ -1,0 +1,21 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Big OH Tracker//Reminders//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+BEGIN:VEVENT
+UID:log-food-bigoh-tracker
+DTSTAMP:20261205T180000Z
+DTSTART:20261206T200000
+DURATION:PT5M
+RRULE:FREQ=DAILY
+SUMMARY:Big OH: finish logging food and water
+DESCRIPTION:Open Big OH and make sure today's food and water are logged.
+URL:https://otishenderson0722.github.io/bigoh-tracker/
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Big OH: finish logging food and water
+TRIGGER:PT0M
+END:VALARM
+END:VEVENT
+END:VCALENDAR

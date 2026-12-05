@@ -1,0 +1,21 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Big OH Tracker//Reminders//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+BEGIN:VEVENT
+UID:weigh-in-bigoh-tracker
+DTSTAMP:20261205T180000Z
+DTSTART:20261206T070000
+DURATION:PT5M
+RRULE:FREQ=DAILY
+SUMMARY:Big OH: weigh in + HRV + resting HR
+DESCRIPTION:Weigh in after the bathroom\, before food. Log it in the Body tab.
+URL:https://otishenderson0722.github.io/bigoh-tracker/
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Big OH: weigh in + HRV + resting HR
+TRIGGER:PT0M
+END:VALARM
+END:VEVENT
+END:VCALENDAR

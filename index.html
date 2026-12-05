@@ -127,11 +127,11 @@ const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
 const zeroNuts = () => Object.fromEntries(NUTS.map(n => [n.k, 0]));
 
 const DEFAULT_SPLIT = [
-  { name: 'Chest & Triceps', exercises: ['Bench press', 'Incline dumbbell press', 'Cable fly', 'Dips', 'Triceps pushdown'] },
-  { name: 'Back & Biceps',   exercises: ['Lat pulldown', 'Barbell row', 'Seated cable row', 'Face pull', 'Dumbbell curl'] },
-  { name: 'Legs',            exercises: ['Squat', 'Romanian deadlift', 'Leg press', 'Leg curl', 'Calf raise'] },
-  { name: 'Shoulders & Abs', exercises: ['Overhead press', 'Lateral raise', 'Rear delt fly', 'Shrug', 'Hanging leg raise'] },
-  { name: 'Arms & Conditioning', exercises: ['Close-grip bench press', 'EZ-bar curl', 'Skull crusher', 'Hammer curl', 'Incline walk (min)'] },
+  { name: 'Chest & Triceps', exercises: ['Barbell Bench Press - Medium Grip', 'Incline Dumbbell Press', 'Cable Crossover', 'Dips - Triceps Version', 'Triceps Pushdown'] },
+  { name: 'Back & Biceps',   exercises: ['Wide-Grip Lat Pulldown', 'Bent Over Barbell Row', 'Seated Cable Rows', 'Face Pull', 'Dumbbell Bicep Curl'] },
+  { name: 'Legs',            exercises: ['Barbell Squat', 'Romanian Deadlift', 'Leg Press', 'Seated Leg Curl', 'Standing Calf Raises'] },
+  { name: 'Shoulders & Abs', exercises: ['Standing Military Press', 'Side Lateral Raise', 'Reverse Flyes', 'Barbell Shrug', 'Hanging Leg Raise'] },
+  { name: 'Arms & Conditioning', exercises: ['Close-Grip Barbell Bench Press', 'EZ-Bar Curl', 'EZ-Bar Skullcrusher', 'Hammer Curls', 'Walking, Treadmill'] },
 ];
 
 function defaultState() {
@@ -140,7 +140,12 @@ function defaultState() {
     settings: {
       goals: { cal: 2500, protein: 210, carbs: 230, fat: 80, fiber: 35, sugar: 50, sodium: 2300 },
       units: 'lb', goalWeight: '', lastBackup: null,
+      waterGoal: 120, lossRate: 1.5,
     },
+    meals: [],       // saved meals: [{id, name, items:[food]}]
+    recipes: [],     // [{id, name, servings, items:[food]}]
+    water: {},       // 'YYYY-MM-DD' -> oz
+    measure: {},     // 'YYYY-MM-DD' -> { waist, chest, arms, hips, thighs, neck }
     foods: {},       // 'YYYY-MM-DD' -> [entry]
     favorites: [],   // [food]
     recents: [],     // [food]
@@ -157,8 +162,12 @@ const Store = {
     if (!('indexedDB' in window)) return null;
     return new Promise((res) => {
       try {
-        const r = indexedDB.open('bigoh', 1);
-        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        const r = indexedDB.open('bigoh', 2);
+        r.onupgradeneeded = () => {
+          const db = r.result;
+          if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+          if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
+        };
         r.onsuccess = () => res(r.result);
         r.onerror = () => res(null);
       } catch (e) { res(null); }
@@ -175,6 +184,20 @@ const Store = {
     }
     try { const s = localStorage.getItem('bigoh-state'); if (s) return JSON.parse(s); } catch (e) {}
     return null;
+  },
+  async photoAll() {
+    if (!this.db) return [];
+    return new Promise((res) => {
+      const t = this.db.transaction('photos').objectStore('photos').getAll();
+      t.onsuccess = () => res(t.result || []); t.onerror = () => res([]);
+    });
+  },
+  async photoPut(p) {
+    if (!this.db) throw new Error('no db');
+    return new Promise((res, rej) => { const tx = this.db.transaction('photos', 'readwrite'); tx.objectStore('photos').put(p); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  },
+  async photoDel(id) {
+    return new Promise((res) => { const tx = this.db.transaction('photos', 'readwrite'); tx.objectStore('photos').delete(id); tx.oncomplete = res; tx.onerror = res; });
   },
   async save(state) {
     const copy = JSON.parse(JSON.stringify(state));
@@ -203,8 +226,8 @@ function migrate(s) {
   s = Object.assign(d, s || {});
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
-  for (const k of ['foods', 'workouts', 'body']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
-  for (const k of ['favorites', 'recents']) if (!Array.isArray(s[k])) s[k] = [];
+  for (const k of ['foods', 'workouts', 'body', 'water', 'measure']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+  for (const k of ['favorites', 'recents', 'meals', 'recipes']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
   return s;
 }
@@ -289,6 +312,7 @@ function renderFood() {
   if (needBackup) h += `<div class="banner">💾 Your data lives only on this phone. ${lb ? 'Last backup was ' + Math.floor((Date.now() - lb) / 864e5) + ' days ago.' : 'You have not made a backup yet.'}
     <div class="spacer"></div><button class="primary" data-act="export">Back up now</button></div>`;
 
+  if (k === todayKey()) h += todayCard();
   h += `<div class="card">
     <div class="row between"><div><div class="muted small">Calories eaten</div><div class="bigcal">${r0(tot.cal)}</div></div>
     <div class="right"><div class="muted small">Goal ${r0(num(g.cal))}</div><div class="${left < 0 ? 'bad' : 'good'}" style="font-size:20px;font-weight:600">${left < 0 ? r0(-left) + ' over' : r0(left) + ' left'}</div></div></div>
@@ -300,11 +324,14 @@ function renderFood() {
     <button class="primary big" data-act="addFood">＋ Add food</button>
     <button class="big" data-act="scan">📷 Scan barcode</button>
   </div>`;
+  const yk = addDays(k, -1), yl = S.foods[yk] || [];
+  if (!list.length && yl.length) h += `<button class="big" style="margin-bottom:12px" data-act="copyDay">📋 Copy yesterday's food (${yl.length} items, ${r0(dayTotals(yk).cal)} cal)</button>`;
+  h += waterCard(k);
 
   for (const meal of MEALS) {
     const items = list.filter(e => e.meal === meal);
     const mc = items.reduce((s, e) => s + entryTotals(e).cal, 0);
-    h += `<div class="card"><div class="row between"><h2 style="margin:0">${meal}</h2><div class="row"><span class="muted">${r0(mc)} cal</span><button class="ghost" data-act="addFood" data-meal="${meal}">＋ Add</button></div></div>`;
+    h += `<div class="card"><div class="row between"><h2 style="margin:0">${meal}</h2><div class="row"><span class="muted">${r0(mc)} cal</span><button class="ghost" data-act="addFood" data-meal="${meal}">＋ Add</button><button class="ghost" data-act="mealMenu" data-meal="${meal}" aria-label="${meal} options">•••</button></div></div>`;
     if (!items.length) h += `<div class="muted small">Nothing yet</div>`;
     for (const e of items) {
       const t = entryTotals(e);
@@ -331,9 +358,10 @@ function guessMeal() {
   return h < 10 ? 'Breakfast' : h < 14 ? 'Lunch' : h < 17 ? 'Snacks' : h < 21 ? 'Dinner' : 'Snacks';
 }
 
+let addTarget = null; // null = food log, 'recipe' = recipe builder
 function openAddFood(meal) {
-  pendingMeal = meal || guessMeal();
-  openSheet(`<div class="sheethead"><h2 style="margin:0">Add food</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+  pendingMeal = meal || pendingMeal || guessMeal();
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${addTarget === 'recipe' ? 'Add ingredient' : 'Add food'}</h2><button class="ghost" data-act="${addTarget === 'recipe' ? 'backToRecipe' : 'closeSheet'}">${addTarget === 'recipe' ? '‹ Back to recipe' : 'Close'}</button></div>
     <div class="grid2"><button class="primary" data-act="scan">📷 Scan barcode</button><button data-act="manual">✏️ Type it in</button></div>
     <label>Search your foods, or search online</label>
     <div class="row"><input id="q" placeholder="e.g. chicken breast" autocomplete="off" enterkeyhint="search"><button data-act="searchOnline">Online</button></div>
@@ -359,6 +387,18 @@ function showLocalResults(q) {
   const favKeys = new Set(S.favorites.map(foodKey));
   const recs = S.recents.map((f, i) => [f, i]).filter(([f]) => match(f) && !favKeys.has(foodKey(f)));
   let h = '';
+  if (addTarget !== 'recipe') {
+    const meals = S.meals.map((m, i) => [m, i]).filter(([m]) => !q || m.name.toLowerCase().includes(q));
+    const recs2 = S.recipes.map((r, i) => [r, i]).filter(([r]) => !q || r.name.toLowerCase().includes(q));
+    if (meals.length) h += `<div class="card" style="margin-top:12px"><h3>🍱 Saved meals</h3>${meals.map(([m, i]) => {
+      const c = m.items.reduce((a, f) => a + entryTotals(f).cal, 0);
+      return `<div class="item" data-act="pickMeal" data-i="${i}"><div class="grow"><div class="name">${esc(m.name)}</div><div class="muted small">${m.items.length} foods · tap to add them all</div></div><div class="right small"><b>${r0(c)}</b> cal</div></div>`;
+    }).join('')}</div>`;
+    h += `<div class="card" style="margin-top:12px"><div class="row between"><h3>🍲 Recipes</h3><button class="ghost" data-act="newRecipe">＋ Build a recipe</button></div>${recs2.length ? recs2.map(([r, i]) => {
+      const f = recipeFood(r);
+      return `<div class="item" data-act="pickRecipe" data-i="${i}"><div class="grow"><div class="name">${esc(r.name)}</div><div class="muted small">makes ${r1(num(r.servings))} servings</div></div><div class="right small"><b>${r0(f.bases[0].per.cal)}</b> cal/serving</div></div>`;
+    }).join('') : '<div class="muted small" style="margin-top:6px">Make a recipe once (like chili or a protein shake) and log a serving with one tap.</div>'}</div>`;
+  }
   h += `<div class="card" style="margin-top:12px"><h3>⭐ Favorites</h3>`;
   h += favs.length ? favs.map(([f, i]) => foodRow(f, 'fav', i)).join('') : `<div class="muted small" style="margin-top:6px">${q ? 'No match.' : 'Tap the star when you add a food to save it here.'}</div>`;
   h += `</div><div class="card"><h3>🕘 Recent</h3>`;
@@ -441,20 +481,21 @@ function openConfirm(food, entryId) {
   const meal = f.meal || pendingMeal || guessMeal();
   const isFav = S.favorites.some(x => foodKey(x) === foodKey(f));
   const manual = !!f.manual;
-  openSheet(`<div class="sheethead"><h2 style="margin:0">${entryId ? 'Edit food' : 'Add food'}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+  const toRecipe = addTarget === 'recipe' && !entryId;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${toRecipe ? 'Add ingredient' : entryId ? 'Edit food' : 'Add food'}</h2><button class="ghost" data-act="${toRecipe ? 'backToRecipe' : 'closeSheet'}">${toRecipe ? '‹ Back to recipe' : 'Close'}</button></div>
     ${f.missing ? '<div class="banner">This product has no nutrition info in the free database. Please type the numbers from the label below.</div>' : ''}
     <label>Food name</label><input id="fName" value="${esc(f.name)}" placeholder="e.g. Greek yogurt">
     <div class="grid2">
       <div><label>How much</label><input id="fAmt" type="number" inputmode="decimal" step="any" value="${esc(f.amount)}"></div>
       <div><label>Measured in</label><select id="fBase">${f.bases.map((b, i) => `<option value="${i}" ${i === f.baseIdx ? 'selected' : ''}>${b.label === 'g' ? 'grams' : esc(b.label)}</option>`).join('')}</select></div>
     </div>
-    <label>Meal</label><select id="fMeal">${MEALS.map(m => `<option ${m === meal ? 'selected' : ''}>${m}</option>`).join('')}</select>
+    <div style="${toRecipe ? 'display:none' : ''}"><label>Meal</label><select id="fMeal">${MEALS.map(m => `<option ${m === meal ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
     <div class="card" style="margin-top:12px"><div id="fTotal"></div></div>
     <details ${manual || f.missing ? 'open' : ''}><summary>Nutrition numbers (tap to check or fix)</summary>
       <div id="fPerWrap"></div>
     </details>
-    <label class="row" style="color:var(--text);font-size:16px;margin:12px 0"><input id="fFav" type="checkbox" style="width:22px;height:22px" ${isFav ? 'checked' : ''}> <span>⭐ Save to favorites</span></label>
-    <button class="primary big" data-act="saveFood">${entryId ? 'Save changes' : 'Add to ' + esc(meal)}</button>
+    <label class="row" style="color:var(--text);font-size:16px;margin:12px 0;${toRecipe ? 'display:none' : ''}"><input id="fFav" type="checkbox" style="width:22px;height:22px" ${isFav ? 'checked' : ''}> <span>⭐ Save to favorites</span></label>
+    <button class="primary big" data-act="saveFood">${toRecipe ? 'Add to recipe' : entryId ? 'Save changes' : 'Add to ' + esc(meal)}</button>
     ${entryId ? '<div class="spacer"></div><button class="danger big" data-act="deleteEntry">Delete this food</button>' : ''}`);
   const upd = () => { f.amount = num($('#fAmt').value); f.baseIdx = +$('#fBase').value; renderPerFields(); renderDraftTotal(); };
   $('#fAmt').addEventListener('input', upd);
@@ -463,7 +504,7 @@ function openConfirm(food, entryId) {
     const nb = f.bases[+$('#fBase').value];
     $('#fAmt').value = nb.label === 'g' ? 100 : 1; upd();
   });
-  $('#fMeal').addEventListener('change', () => { if (!entryId) $('[data-act=saveFood]').textContent = 'Add to ' + $('#fMeal').value; });
+  $('#fMeal').addEventListener('change', () => { if (!entryId && !toRecipe) $('[data-act=saveFood]').textContent = 'Add to ' + $('#fMeal').value; });
   renderPerFields(); renderDraftTotal();
 }
 function renderPerFields() {
@@ -491,6 +532,14 @@ function saveDraft() {
   f.baseIdx = +$('#fBase').value;
   f.meal = $('#fMeal').value;
   delete f.missing;
+  if (addTarget === 'recipe' && !draft.entryId) {
+    const item = { name: f.name, brand: f.brand || '', barcode: f.barcode || '', bases: f.bases, baseIdx: f.baseIdx, amount: f.amount, manual: !!f.manual };
+    recipeDraft.items.push(item);
+    const key = foodKey(item);
+    S.recents = [item].concat(S.recents.filter(x => foodKey(x) !== key)).slice(0, 60); save();
+    openRecipe(); toast('Added ' + f.name);
+    return;
+  }
   const k = UI.date;
   S.foods[k] = S.foods[k] || [];
   if (draft.entryId) {
@@ -636,6 +685,7 @@ function renderWorkout() {
     h += `<div class="card"><h2>Start a workout</h2><div class="muted small" style="margin-bottom:8px">${last ? 'Last time you did <b>' + esc(last.name) + '</b>. Up next is highlighted.' : 'Pick today’s day of your split.'}</div>
       ${S.split.map((d, i) => `<button class="${i === next ? 'primary' : ''} big" style="margin-bottom:8px;text-align:left" data-act="startWorkout" data-i="${i}">Day ${i + 1}: ${esc(d.name)}</button>`).join('')}
       <button class="big" data-act="startWorkout" data-i="-1">Other / extra workout</button>
+      <div class="spacer"></div><button class="big" data-act="library">📚 Browse the exercise library</button>
       <div class="muted small" style="margin-top:8px">Change your days and exercises in the More tab.</div></div>`;
     // recent history
     const keys = Object.keys(S.workouts).filter(x => x <= todayKey()).sort().reverse().slice(0, 8);
@@ -648,7 +698,7 @@ function renderWorkout() {
     <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div></div>`;
   w.exercises.forEach((ex, ei) => {
     const last = lastSetsFor(ex.name, k);
-    h += `<div class="card"><div class="row between"><h3>${esc(ex.name)}</h3><button class="ghost" data-act="exMenu" data-ei="${ei}">•••</button></div>
+    h += `<div class="card"><div class="row between"><h3>${esc(ex.name)}</h3><div class="row"><button class="ghost" data-act="exInfo" data-ei="${ei}" aria-label="How to do it">ⓘ</button><button class="ghost" data-act="exMenu" data-ei="${ei}">•••</button></div></div>
       <div class="muted small">${last ? 'Last time (' + shortDate(last.date) + '): ' + setsText(last.sets) : 'First time logging this one.'}</div>
       <div class="setrow muted small" style="margin-top:8px"><div class="n">Set</div><div class="n">Weight (${S.settings.units})</div><div class="n">Reps</div><div></div></div>
       ${ex.sets.map((s, si) => `<div class="setrow"><div class="n">${si + 1}</div>
@@ -689,10 +739,19 @@ const METRICS = {
   weight: { label: 'Weight', unit: () => S.settings.units, better: 'down' },
   hrv: { label: 'HRV', unit: () => 'ms', better: 'up' },
   rhr: { label: 'Resting HR', unit: () => 'bpm', better: 'down' },
+  waist: { label: 'Waist', unit: () => lenUnit(), better: 'down', src: 'measure' },
+  chest: { label: 'Chest', unit: () => lenUnit(), better: 'up', src: 'measure' },
+  arms: { label: 'Arms', unit: () => lenUnit(), better: 'up', src: 'measure' },
+  hips: { label: 'Hips', unit: () => lenUnit(), better: 'down', src: 'measure' },
+  thighs: { label: 'Thighs', unit: () => lenUnit(), better: 'up', src: 'measure' },
+  neck: { label: 'Neck', unit: () => lenUnit(), better: 'down', src: 'measure' },
 };
+const MEASURES = ['waist', 'chest', 'arms', 'hips', 'thighs', 'neck'];
+const lenUnit = () => S.settings.units === 'kg' ? 'cm' : 'in';
 function series(metric, fromKey, toKey) {
-  return Object.keys(S.body).filter(k => k >= fromKey && k <= toKey && S.body[k][metric] != null && S.body[k][metric] !== '')
-    .sort().map(k => ({ k, v: num(S.body[k][metric]) }));
+  const src = METRICS[metric] && METRICS[metric].src === 'measure' ? S.measure : S.body;
+  return Object.keys(src).filter(k => k >= fromKey && k <= toKey && src[k][metric] != null && src[k][metric] !== '')
+    .sort().map(k => ({ k, v: num(src[k][metric]) }));
 }
 function avgOf(arr) { return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null; }
 function rollingAvg(pts, days) {
@@ -756,6 +815,17 @@ function renderBody() {
       return `<div style="margin-top:8px">Change: <b class="${d === 0 ? '' : good ? 'good' : 'warn'}">${d > 0 ? '+' : ''}${r1(d)} ${m.unit()}</b> <span class="muted small">(${shortDate(pts[0].k)} → ${shortDate(pts[pts.length - 1].k)})</span></div>`;
     })()}
   </div>`;
+  const mm = S.measure[k] || {};
+  h += `<div class="card"><details ${Object.keys(mm).length ? 'open' : ''}><summary style="font-weight:600;color:var(--text)">📏 Body measurements (${lenUnit()})</summary>
+    <div class="grid3">${MEASURES.map(x => `<div><label>${METRICS[x].label}</label><input data-meas="${x}" type="number" inputmode="decimal" step="any" value="${mm[x] ?? ''}"></div>`).join('')}</div>
+    <div class="spacer"></div><button class="primary big" data-act="saveMeasure">Save measurements</button>
+    <div class="muted small" style="margin-top:8px">Measure every 2 to 4 weeks, first thing in the morning. Waist: around your belly button, relaxed. Arms: biggest part, flexed. If your waist goes down while your arms hold or grow, you are losing fat and keeping muscle.</div></details></div>`;
+  h += `<div class="card"><div class="row between"><h2 style="margin:0">📸 Progress photos</h2></div>
+    <div class="muted small" style="margin:6px 0">Saved only on this phone. Same spot, same light, same time of day works best.</div>
+    <div class="grid2"><select id="photoPose"><option>Front</option><option>Side</option><option>Back</option></select><button class="primary" data-act="addPhoto">＋ Add photo</button></div>
+    <input type="file" id="photoFile" accept="image/*" style="display:none">
+    <div id="photoGrid" style="margin-top:10px"><div class="muted small">Loading…</div></div></div>`;
+  setTimeout(fillPhotoGrid, 0);
   const keys = Object.keys(S.body).sort().reverse().slice(0, 14);
   if (keys.length) h += `<div class="card"><h2>Recent entries</h2><table><tr><th>Date</th><th>Weight</th><th>HRV</th><th>RHR</th></tr>
     ${keys.map(x => `<tr data-act="gotoDate" data-k="${x}" style="cursor:pointer"><td>${niceDate(x)}</td><td>${S.body[x].weight ?? '–'}</td><td>${S.body[x].hrv ?? '–'}</td><td>${S.body[x].rhr ?? '–'}</td></tr>`).join('')}</table></div>`;
@@ -807,6 +877,7 @@ function renderWeek() {
   } else if (W.wAvg != null) tips.push(`⚖️ Average weight <b>${r1(W.wAvg)} ${u}</b>. Log weight next week too to see your trend.`);
   h += `<div class="card"><h2>Summary</h2>${tips.map(t => `<div style="margin:6px 0">${t}</div>`).join('')}</div>`;
 
+  if (ws === weekStart(todayKey())) h += smartCard();
   // nutrition averages
   h += `<div class="card"><h2>Daily averages</h2><div class="muted small" style="margin-bottom:6px">Based on ${W.logged.length} day${W.logged.length === 1 ? '' : 's'} with food logged</div>
     <table><tr><th></th><th>Avg</th><th>Goal</th><th>Last wk</th></tr>
@@ -852,6 +923,7 @@ function renderMore() {
     <div class="muted small">Everything is saved only on this phone. If you delete the app or clear Safari data, it is gone. Make a backup about once a week and save it to Files or iCloud Drive.</div>
     <div style="margin:8px 0">Last backup: <b>${lb ? new Date(lb).toLocaleDateString() : 'never'}</b></div>
     <div class="grid2"><button class="primary" data-act="export">Back up now</button><button data-act="import">Restore a backup</button></div>
+    <div class="spacer"></div><button class="big" data-act="exportPhotos">Back up progress photos (separate file)</button>
     <div class="spacer"></div><button class="big" data-act="exportCsv">Export food log as spreadsheet (CSV)</button>
     <input type="file" id="importFile" accept=".json,application/json" style="display:none">
     <div class="muted small" style="margin-top:8px" id="persistMsg"></div>
@@ -860,6 +932,9 @@ function renderMore() {
   <div class="card"><h2>🎯 Daily goals</h2>
     <div class="muted small">For losing fat while building muscle: eat a little under maintenance (about 300–500 calories less), and get about 0.8–1 g of protein per pound of goal body weight.</div>
     <div class="grid2">${NUTS.map(n => `<div><label>${n.label}${n.unit ? ' (' + n.unit + ')' : ''} ${n.goal === 'max' ? 'max' : n.goal === 'min' ? 'at least' : ''}</label><input data-goal="${n.k}" type="number" inputmode="decimal" value="${esc(g[n.k])}"></div>`).join('')}</div>
+    <div class="grid2"><div><label>Water (oz) at least</label><input id="waterGoal" type="number" inputmode="decimal" value="${esc(S.settings.waterGoal)}"></div>
+    <div><label>Weight loss per week (${S.settings.units})</label><input id="lossRate" type="number" inputmode="decimal" step="any" value="${esc(S.settings.lossRate)}"></div></div>
+    <div class="muted small" style="margin-top:4px">Weight loss per week is used by the Smart calorie check in the Week tab. About 0.5–1% of your body weight a week keeps muscle (for 270 lb: about 1.5–2.5 lb).</div>
     <div class="grid2"><div><label>Goal weight</label><input id="goalW" type="number" inputmode="decimal" value="${esc(S.settings.goalWeight)}"></div>
     <div><label>Units</label><select id="units"><option value="lb" ${S.settings.units === 'lb' ? 'selected' : ''}>Pounds (lb)</option><option value="kg" ${S.settings.units === 'kg' ? 'selected' : ''}>Kilograms (kg)</option></select></div></div>
     <div class="spacer"></div><button class="primary big" data-act="saveGoals">Save goals</button>
@@ -868,8 +943,26 @@ function renderMore() {
   <div class="card"><h2>🏋️ My 5-day split</h2>
     <div class="muted small">Change the name of each day and its exercises (one exercise per line).</div>
     ${S.split.map((d, i) => `<label>Day ${i + 1} name</label><input data-split-name="${i}" value="${esc(d.name)}">
-      <label>Day ${i + 1} exercises</label><textarea data-split-ex="${i}">${esc(d.exercises.join('\n'))}</textarea>`).join('')}
+      <label>Day ${i + 1} exercises</label><textarea data-split-ex="${i}">${esc(d.exercises.join('\n'))}</textarea>
+      <button class="ghost" data-act="splitLib" data-i="${i}">＋ Add from exercise library</button>`).join('')}
     <div class="spacer"></div><button class="primary big" data-act="saveSplit">Save split</button>
+  </div>
+
+  <div class="card"><h2>📚 Exercise library</h2><div class="muted small">${'870+'} exercises with pictures and how-to steps. Search by name, muscle, or equipment.</div><div class="spacer"></div><button class="big" data-act="library">Open the exercise library</button></div>
+
+  <div class="card"><h2>⏰ Reminders</h2>
+    <div class="muted small">Pop-up alerts from a web app need an outside server, which would break “private”. Instead, add free daily reminders to your iPhone Calendar. Tap a button, then tap <b>Add All</b>. You can change the time later in the Calendar app.</div>
+    <div class="spacer"></div>
+    <a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:8px" href="reminders/weigh-in.ics" target="_blank">⚖️ 7:00 AM: weigh in, log HRV and resting HR</a>
+    <a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:8px" href="reminders/log-food.ics" target="_blank">🍽️ 8:00 PM: finish logging food and water</a>
+    <a class="btn" style="display:block;text-align:center;text-decoration:none" href="reminders/backup.ics" target="_blank">💾 Sundays 6:00 PM: back up the app</a>
+  </div>
+
+  <div class="card"><h2>🍱 Saved meals (${S.meals.length})</h2>
+    ${S.meals.length ? S.meals.map((m, i) => `<div class="item"><div class="grow">${esc(m.name)}<div class="muted small">${m.items.length} foods</div></div><button class="icon" data-act="delMeal" data-i="${i}">✕</button></div>`).join('') : '<div class="muted small">Save one from the ••• button next to any meal on the Food tab.</div>'}
+  </div>
+  <div class="card"><div class="row between"><h2 style="margin:0">🍲 Recipes (${S.recipes.length})</h2><button class="ghost" data-act="newRecipe">＋ New</button></div>
+    ${S.recipes.length ? S.recipes.map((r, i) => `<div class="item" data-act="editRecipe" data-i="${i}"><div class="grow">${esc(r.name)}<div class="muted small">${r.items.length} ingredients · ${r1(num(r.servings))} servings · tap to edit</div></div></div>`).join('') : '<div class="muted small" style="margin-top:6px">None yet.</div>'}
   </div>
 
   <div class="card"><h2>📱 Put this app on your Home Screen</h2>
@@ -928,6 +1021,7 @@ function importBackup(file) {
   rd.onload = () => {
     try {
       const j = JSON.parse(rd.result);
+      if (j && j.app === 'bigoh-photos') { importPhotos(j); return; }
       if (!j || (j.app !== 'bigoh-tracker' && !j.foods)) throw new Error('not a backup');
       if (!confirm('Replace everything in the app with this backup? (Your current data will be replaced.)')) return;
       delete j.app; delete j.exported;
@@ -938,10 +1032,248 @@ function importBackup(file) {
 }
 
 /* =========================================================
+   TODAY CARD, STREAKS, WATER
+   ========================================================= */
+function streak(has) {
+  let k = todayKey(); if (!has(k)) k = addDays(k, -1);
+  let n = 0; while (has(k) && n < 3650) { n++; k = addDays(k, -1); }
+  return n;
+}
+function workoutWeeks() {
+  const cnt = (w) => Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter(d => S.workouts[d]).length;
+  let ws = weekStart(todayKey()), n = 0;
+  if (cnt(ws) >= 4) n++;
+  ws = addDays(ws, -7);
+  while (cnt(ws) >= 4 && n < 520) { n++; ws = addDays(ws, -7); }
+  return n;
+}
+function todayCard() {
+  const k = todayKey(), wg = num(S.settings.waterGoal);
+  const items = [
+    ['Weigh-in', S.body[k] && S.body[k].weight != null, 'body'],
+    ['Log food', (S.foods[k] || []).length > 0, 'food'],
+    ['Workout', !!S.workouts[k], 'workout'],
+    ['Water goal', wg > 0 && num(S.water[k]) >= wg, 'food'],
+  ];
+  const fs = streak(d => (S.foods[d] || []).length > 0);
+  const ws = streak(d => S.body[d] && S.body[d].weight != null);
+  const wk = workoutWeeks();
+  const extras = [ws ? `⚖️ ${ws}-day weigh-in streak` : '', wk ? `🏋️ ${wk} week${wk > 1 ? 's' : ''} in a row with 4+ workouts` : ''].filter(Boolean).join(' · ');
+  return `<div class="card" id="todayCard"><div class="row between wrap"><h2 style="margin:0">Today's checklist</h2><div class="small">${fs ? `🔥 <b>${fs}</b>-day food streak` : ''}</div></div>
+    <div class="grid2" style="margin-top:8px">${items.map(([l, done, tab]) => `<button style="text-align:left" data-act="tab" data-tab="${tab}">${done ? '✅' : '⬜'} ${l}</button>`).join('')}</div>
+    ${extras ? `<div class="muted small" style="margin-top:8px">${extras}</div>` : ''}</div>`;
+}
+function waterCard(k) {
+  const w = num(S.water[k]), g = num(S.settings.waterGoal);
+  return `<div class="card" id="waterCard"><div class="row between"><h2 style="margin:0">💧 Water</h2><div><b>${r0(w)}</b><span class="muted"> / ${r0(g)} oz</span></div></div>
+    ${g ? `<div class="bar"><i class="${w >= g ? '' : 'under'}" style="width:${Math.min(100, w / g * 100)}%"></i></div>` : ''}
+    <div class="row wrap" style="margin-top:10px">${[8, 16, 24, 32].map(n => `<button class="pill" data-act="water" data-n="${n}">＋${n} oz</button>`).join('')}<button class="pill" data-act="water" data-n="-8">−8</button></div></div>`;
+}
+
+/* =========================================================
+   SAVED MEALS + RECIPES
+   ========================================================= */
+const stripEntry = (e) => ({ name: e.name, brand: e.brand || '', barcode: e.barcode || '', bases: JSON.parse(JSON.stringify(e.bases)), baseIdx: e.baseIdx || 0, amount: e.amount, manual: !!e.manual });
+function recipeTotals(r) {
+  const t = zeroNuts();
+  for (const f of r.items) { const x = entryTotals(f); for (const n of NUTS) t[n.k] += x[n.k]; }
+  return t;
+}
+function recipeFood(r) {
+  const t = recipeTotals(r), sv = num(r.servings) > 0 ? num(r.servings) : 1;
+  const per = Object.fromEntries(NUTS.map(n => [n.k, Math.round(t[n.k] / sv * 10) / 10]));
+  return { name: r.name, brand: 'Recipe', barcode: '', recipeId: r.id, bases: [{ label: `serving (1/${r1(sv)} of recipe)`, per }], baseIdx: 0, amount: 1 };
+}
+let recipeDraft = null;
+function openRecipe() {
+  addTarget = 'recipe';
+  const r = recipeDraft, t = recipeTotals(r), sv = num(r.servings) > 0 ? num(r.servings) : 1;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">🍲 Recipe</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <label>Recipe name</label><input id="rName" value="${esc(r.name)}" placeholder="e.g. Turkey chili">
+    <label>How many servings does it make?</label><input id="rServ" type="number" inputmode="decimal" step="any" value="${esc(r.servings)}">
+    <div class="card" style="margin-top:12px"><h3>Ingredients (${r.items.length})</h3>
+      ${r.items.length ? r.items.map((f, i) => `<div class="item"><div class="grow"><div class="name">${esc(f.name)}</div><div class="muted small">${esc(amountLabel(f))}</div></div><div class="small">${r0(entryTotals(f).cal)} cal</div><button class="icon" data-act="recipeDelIng" data-i="${i}" aria-label="Remove">✕</button></div>`).join('') : '<div class="muted small" style="margin-top:6px">Add each ingredient with the amount for the whole pot.</div>'}
+      <button class="primary" style="margin-top:8px;width:100%" data-act="recipeAddIng">＋ Add ingredient (search, scan, or type)</button></div>
+    <div class="card"><div class="row between"><b>Whole recipe</b><b>${r0(t.cal)} cal</b></div>
+      <div class="row between" style="margin-top:4px"><b>Per serving</b><b class="good">${r0(t.cal / sv)} cal</b></div>
+      <div class="muted small">Per serving: protein ${r1(t.protein / sv)}g · carbs ${r1(t.carbs / sv)}g · fat ${r1(t.fat / sv)}g · fiber ${r1(t.fiber / sv)}g · sugar ${r1(t.sugar / sv)}g · sodium ${r0(t.sodium / sv)}mg</div></div>
+    <button class="primary big" data-act="saveRecipe">Save recipe</button>
+    ${S.recipes.some(x => x.id === r.id) ? '<div class="spacer"></div><button class="danger big" data-act="deleteRecipe">Delete recipe</button>' : ''}`);
+  $('#rName').addEventListener('input', () => { r.name = $('#rName').value; });
+  $('#rServ').addEventListener('change', () => { r.servings = num($('#rServ').value); openRecipe(); });
+}
+
+/* =========================================================
+   SMART CALORIE GOAL (from what you ate + how weight moved)
+   ========================================================= */
+function smartGoal() {
+  const y = addDays(todayKey(), -1), from = addDays(y, -27);
+  const days = [];
+  for (let i = 0; i < 28; i++) { const d = addDays(from, i); if ((S.foods[d] || []).length) days.push(dayTotals(d).cal); }
+  const ws = series('weight', from, todayKey());
+  const span = ws.length ? (parseKey(ws[ws.length - 1].k) - parseKey(ws[0].k)) / 864e5 : 0;
+  const res = { nDays: days.length, nWeigh: ws.length, span };
+  if (days.length < 10 || ws.length < 6 || span < 13) return res;
+  const t0 = parseKey(ws[0].k).getTime();
+  const xs = ws.map(p => (parseKey(p.k).getTime() - t0) / 864e5), ys = ws.map(p => p.v);
+  const mx = avgOf(xs), my = avgOf(ys);
+  let a = 0, b = 0; xs.forEach((x, i) => { a += (x - mx) * (ys[i] - my); b += (x - mx) ** 2; });
+  const slope = a / b; // per day
+  const per = S.settings.units === 'kg' ? 7700 : 3500;
+  const intake = avgOf(days), tdee = intake - slope * per;
+  const target = Math.max(1500, Math.round((tdee - num(S.settings.lossRate) * per / 7) / 50) * 50);
+  return Object.assign(res, { ok: true, intake, weekly: slope * 7, tdee, target });
+}
+function smartCard() {
+  const r = smartGoal(), u = S.settings.units, cur = num(S.settings.goals.cal);
+  if (!r.ok) return `<div class="card" id="smartCard"><h2>🧠 Smart calorie check</h2><div class="muted small">After about 2 weeks, this looks at what you actually ate and how your weight actually moved, then tells you the right calorie goal for your body. It needs at least 10 days of food logs and 6 weigh-ins spread over 2 weeks. So far (last 4 weeks): <b>${r.nDays}</b> food days and <b>${r.nWeigh}</b> weigh-ins.</div></div>`;
+  const diff = r.target - cur;
+  return `<div class="card" id="smartCard"><h2>🧠 Smart calorie check</h2>
+    <div>Last 4 weeks you ate about <b>${r0(r.intake)}</b> cal a day, and your weight trend moved <b>${r.weekly > 0 ? '+' : ''}${r1(r.weekly)} ${u} a week</b>.</div>
+    <div style="margin-top:6px">That means your body burns about <b>${r0(r.tdee / 10) * 10}</b> cal a day.</div>
+    <div style="margin-top:6px">To lose <b>${r1(num(S.settings.lossRate))} ${u} a week</b>, eat about <b class="good">${r.target}</b> cal a day. Your goal now is ${r0(cur)}.</div>
+    ${Math.abs(diff) >= 50 ? `<div class="spacer"></div><button class="primary big" data-act="applySmart" data-v="${r.target}">Use ${r.target} as my calorie goal</button>` : '<div class="good" style="margin-top:6px">✅ Your goal is already right on.</div>'}
+    <div class="muted small" style="margin-top:6px">This is only as good as your logging. Your protein goal stays the same; carbs change to fit.</div></div>`;
+}
+
+/* =========================================================
+   PROGRESS PHOTOS (saved on this phone)
+   ========================================================= */
+const photoURLs = new Map();
+let photoList = [];
+function purl(p) { if (!photoURLs.has(p.id)) photoURLs.set(p.id, URL.createObjectURL(p.blob)); return photoURLs.get(p.id); }
+async function fillPhotoGrid() {
+  const el = $('#photoGrid'); if (!el) return;
+  photoList = (await Store.photoAll()).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  if (!$('#photoGrid')) return;
+  if (!photoList.length) { el.innerHTML = '<div class="muted small">No photos yet.</div>'; return; }
+  el.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${photoList.map(p => `<div data-act="viewPhoto" data-id="${p.id}" style="cursor:pointer"><img src="${purl(p)}" alt="${esc(p.pose)} photo" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px"><div class="muted small">${shortDate(p.date)} · ${esc(p.pose)}</div></div>`).join('')}</div>`;
+}
+function compressImage(file, max = 1280, q = 0.82) {
+  return new Promise((res, rej) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      c.toBlob(b => b ? res(b) : rej(new Error('toBlob')), 'image/jpeg', q);
+    };
+    img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('bad image')); };
+    img.src = u;
+  });
+}
+async function addPhotoFile(file) {
+  try {
+    const blob = await compressImage(file);
+    await Store.photoPut({ id: uid(), date: UI.date, pose: ($('#photoPose') && $('#photoPose').value) || 'Front', blob });
+    toast('Photo saved'); fillPhotoGrid();
+  } catch (e) { toast('Could not save that photo'); }
+}
+function viewPhoto(id, cmpId) {
+  const p = photoList.find(x => x.id === id); if (!p) return;
+  const others = photoList.filter(x => x.id !== id);
+  const c = cmpId ? photoList.find(x => x.id === cmpId) : null;
+  const fig = (x) => `<div><img src="${purl(x)}" alt="" style="width:100%;border-radius:10px"><div class="muted small" style="text-align:center">${niceDate(x.date)} · ${esc(x.pose)}</div></div>`;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${niceDate(p.date)} · ${esc(p.pose)}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    ${c ? `<div class="grid2">${[c, p].sort((a, b) => a.date.localeCompare(b.date)).map(fig).join('')}</div>` : fig(p)}
+    <label>Compare side by side with</label><select id="cmpSel"><option value="">Pick another photo</option>${others.map(o => `<option value="${o.id}" ${o.id === cmpId ? 'selected' : ''}>${shortDate(o.date)} · ${esc(o.pose)}</option>`).join('')}</select>
+    <div class="spacer"></div><button class="danger big" data-act="delPhoto" data-id="${id}">Delete this photo</button>`);
+  $('#cmpSel').addEventListener('change', (e) => viewPhoto(id, e.target.value || null));
+}
+const blobToDataURL = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+async function exportPhotos() {
+  const ps = await Store.photoAll();
+  if (!ps.length) { toast('No photos to back up'); return; }
+  const out = []; for (const p of ps) out.push({ id: p.id, date: p.date, pose: p.pose, data: await blobToDataURL(p.blob) });
+  const ok = await shareOrDownload(JSON.stringify({ app: 'bigoh-photos', exported: new Date().toISOString(), photos: out }), `bigoh-photos-${todayKey()}.json`, 'application/json');
+  if (ok) toast('Photo backup ready. Save it to Files or iCloud Drive.');
+}
+async function importPhotos(j) {
+  const list = Array.isArray(j.photos) ? j.photos : [];
+  if (!confirm(`Add ${list.length} photos from this backup?`)) return;
+  let n = 0;
+  for (const p of list) {
+    try { const blob = await (await fetch(p.data)).blob(); await Store.photoPut({ id: p.id || uid(), date: p.date, pose: p.pose || 'Front', blob }); n++; } catch (e) {}
+  }
+  toast(n + ' photos restored'); render();
+}
+
+/* =========================================================
+   EXERCISE LIBRARY (Free Exercise DB, public domain)
+   ========================================================= */
+const EX_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/';
+let EX = null;
+async function loadEx() { if (!EX) { const r = await fetch('exercises.json'); EX = await r.json(); } return EX; }
+const cap = (s) => String(s || '').replace(/\b\w/g, c => c.toUpperCase());
+let lib = {};
+function openLibrary(ctx) { lib = Object.assign({ mode: 'browse', day: null, q: '', muscle: '', equip: '', shown: 40 }, ctx || {}); renderLibShell(); }
+async function renderLibShell() {
+  const title = lib.mode === 'workout' ? 'Add exercise' : lib.mode === 'split' ? `Add to Day ${lib.day + 1}` : 'Exercise library';
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${title}</h2><button class="ghost" data-act="closeSheet">${lib.mode === 'split' ? 'Done' : 'Close'}</button></div>
+    ${lib.mode === 'split' ? `<div class="muted small" style="margin-bottom:8px">Adding to <b>${esc(S.split[lib.day].name)}</b>. Tap an exercise, then tap Add. Add as many as you like.</div>` : ''}
+    ${lib.mode === 'workout' ? '<button class="big" data-act="addCustomExercise" style="margin-bottom:8px">✏️ Type my own exercise name</button>' : ''}
+    <input id="libQ" placeholder="Search, e.g. bench, curl, squat" value="${esc(lib.q)}" autocomplete="off" enterkeyhint="search">
+    <div class="grid2" style="margin-top:8px"><select id="libM" aria-label="Muscle"><option value="">All muscles</option></select><select id="libE" aria-label="Equipment"><option value="">All equipment</option></select></div>
+    <div id="libList" style="margin-top:8px"><div class="muted small">Loading exercises…</div></div>
+    <div class="muted small" style="margin-top:8px">Exercises and pictures: Free Exercise DB (public domain). Pictures need internet.</div>`);
+  try { await loadEx(); } catch (e) { if ($('#libList')) $('#libList').innerHTML = '<div class="muted">Could not load the exercise list. Check your internet and try again.</div>'; return; }
+  if (!$('#libM')) return;
+  const muscles = [...new Set(EX.flatMap(e => e.p))].sort();
+  const equips = [...new Set(EX.map(e => e.eq))].sort();
+  $('#libM').innerHTML += muscles.map(m => `<option value="${esc(m)}" ${m === lib.muscle ? 'selected' : ''}>${cap(m)}</option>`).join('');
+  $('#libE').innerHTML += equips.map(m => `<option value="${esc(m)}" ${m === lib.equip ? 'selected' : ''}>${cap(m)}</option>`).join('');
+  $('#libQ').addEventListener('input', () => { lib.q = $('#libQ').value; lib.shown = 40; listLib(); });
+  $('#libM').addEventListener('change', () => { lib.muscle = $('#libM').value; lib.shown = 40; listLib(); });
+  $('#libE').addEventListener('change', () => { lib.equip = $('#libE').value; lib.shown = 40; listLib(); });
+  listLib();
+}
+function libMatches() {
+  const words = lib.q.toLowerCase().split(/[\s,-]+/).filter(Boolean);
+  const m = EX.filter(e => (!lib.muscle || e.p.includes(lib.muscle)) && (!lib.equip || e.eq === lib.equip) && words.every(w => e.n.toLowerCase().includes(w)));
+  const q = lib.q.trim().toLowerCase();
+  const rank = (e) => { const n = e.n.toLowerCase(); return (q && n === q ? 0 : q && n.startsWith(q) ? 10 : 20) + (e.c === 'stretching' ? 2 : e.c === 'strength' || e.c === 'powerlifting' ? 0 : 1); };
+  return m.sort((a, b) => rank(a) - rank(b));
+}
+function listLib() {
+  const el = $('#libList'); if (!el || !EX) return;
+  const m = libMatches();
+  el.innerHTML = `<div class="muted small">${m.length} exercise${m.length === 1 ? '' : 's'}</div>` +
+    m.slice(0, lib.shown).map(e => `<div class="item" data-act="libShow" data-id="${esc(e.id)}"><img loading="lazy" src="${EX_BASE + e.id}/0.jpg" alt="" style="width:64px;height:48px;object-fit:cover;border-radius:6px;background:#fff;flex:none"><div class="grow"><div class="name">${esc(e.n)}</div><div class="muted small">${cap(e.p.join(', '))} · ${cap(e.eq)}</div></div></div>`).join('') +
+    (m.length > lib.shown ? '<button class="big" data-act="libMore">Show more</button>' : '');
+}
+function showExercise(id) {
+  const e = EX.find(x => x.id === id); if (!e) return;
+  let btns = '';
+  if (lib.mode === 'workout') btns = `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to this workout</button>`;
+  else if (lib.mode === 'split') btns = `<button class="primary big" data-act="libAddSplit" data-id="${esc(e.id)}" data-day="${lib.day}">Add to Day ${lib.day + 1}: ${esc(S.split[lib.day].name)}</button>`;
+  else {
+    if (S.workouts[UI.date] && lib.mode !== 'view') btns += `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to ${UI.date === todayKey() ? "today's" : 'this'} workout</button><div class="spacer"></div>`;
+    btns += `<label>Add to my split</label><div class="row"><select id="libDay">${S.split.map((d, i) => `<option value="${i}">Day ${i + 1}: ${esc(d.name)}</option>`).join('')}</select><button data-act="libAddSplit" data-id="${esc(e.id)}">Add</button></div>`;
+  }
+  openSheet(`<div class="sheethead"><button class="ghost" data-act="libBack">‹ Back</button><button class="ghost" data-act="closeSheet">Close</button></div>
+    <h2>${esc(e.n)}</h2>
+    <div class="grid2">${Array.from({ length: Math.min(e.im, 2) }, (_, i) => `<img src="${EX_BASE + e.id}/${i}.jpg" alt="${i ? 'End' : 'Start'} position" style="width:100%;border-radius:10px;background:#fff">`).join('')}</div>
+    <div class="row wrap" style="margin:10px 0">${e.p.map(m => `<span class="tag" style="background:var(--accent2);color:#fff">${cap(m)}</span>`).join('')}${e.s.map(m => `<span class="tag">${cap(m)}</span>`).join('')}<span class="tag">🛠 ${cap(e.eq)}</span><span class="tag">${cap(e.lv)}</span></div>
+    <div class="muted small">Green = main muscles. Gray = helper muscles.</div>
+    <h3 style="margin-top:12px">How to do it</h3><ol style="padding-left:20px;margin-top:6px">${e.i.map(t => `<li style="margin:6px 0">${esc(t)}</li>`).join('')}</ol>
+    ${btns}`);
+}
+function newSetsFor(name) {
+  const last = lastSetsFor(name, UI.date);
+  return Array.from({ length: last ? last.sets.length : 3 }, () => ({ w: '', r: '' }));
+}
+function persistSplitInputs() {
+  if (!$('[data-split-name="0"]')) return;
+  S.split = S.split.map((d, i) => ({
+    name: ($(`[data-split-name="${i}"]`).value || '').trim() || 'Day ' + (i + 1),
+    exercises: $(`[data-split-ex="${i}"]`).value.split('\n').map(s => s.trim()).filter(Boolean),
+  }));
+}
+/* =========================================================
    SHEET + RENDER + EVENTS
    ========================================================= */
 function openSheet(html) { stopScan(); $('#sheet').innerHTML = html; $('#sheetWrap').classList.add('open'); $('#sheet').scrollTop = 0; }
-function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; }
+function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; }
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
 
 function render() {
@@ -951,6 +1283,112 @@ function render() {
 }
 
 const actions = {
+
+  // food extras
+  water: (el) => { const k = UI.date; S.water[k] = Math.max(0, num(S.water[k]) + +el.dataset.n); if (!S.water[k]) delete S.water[k]; save(); render(); },
+  copyDay: () => {
+    const y = S.foods[addDays(UI.date, -1)] || [];
+    S.foods[UI.date] = (S.foods[UI.date] || []).concat(y.map(e => Object.assign(stripEntry(e), { meal: e.meal, id: uid() })));
+    save(); render(); toast('Copied ' + y.length + ' foods from yesterday');
+  },
+  mealMenu: (el) => {
+    const meal = el.dataset.meal, today = (S.foods[UI.date] || []).filter(e => e.meal === meal);
+    const yest = (S.foods[addDays(UI.date, -1)] || []).filter(e => e.meal === meal);
+    openSheet(`<div class="sheethead"><h2 style="margin:0">${meal}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+      ${yest.length ? `<button class="big" data-act="copyMeal" data-meal="${meal}">📋 Copy yesterday's ${meal.toLowerCase()} (${yest.length} foods)</button><div class="spacer"></div>` : `<div class="muted small" style="margin-bottom:8px">Nothing logged for ${meal.toLowerCase()} yesterday.</div>`}
+      ${today.length ? `<button class="big" data-act="saveMealAs" data-meal="${meal}">🍱 Save this ${meal.toLowerCase()} as a meal I can add in one tap</button><div class="spacer"></div>
+      <button class="danger big" data-act="clearMeal" data-meal="${meal}">Remove all ${meal.toLowerCase()} foods for this day</button>` : ''}`);
+  },
+  copyMeal: (el) => {
+    const meal = el.dataset.meal, yest = (S.foods[addDays(UI.date, -1)] || []).filter(e => e.meal === meal);
+    S.foods[UI.date] = (S.foods[UI.date] || []).concat(yest.map(e => Object.assign(stripEntry(e), { meal, id: uid() })));
+    save(); closeSheet(); render(); toast('Copied ' + meal.toLowerCase());
+  },
+  saveMealAs: (el) => {
+    const meal = el.dataset.meal, items = (S.foods[UI.date] || []).filter(e => e.meal === meal);
+    const name = prompt('Name this meal', 'My ' + meal.toLowerCase()); if (!name || !name.trim()) return;
+    S.meals.push({ id: uid(), name: name.trim(), items: items.map(stripEntry) });
+    S.meals.sort((a, b) => a.name.localeCompare(b.name));
+    save(); closeSheet(); render(); toast('Saved meal: ' + name.trim());
+  },
+  clearMeal: (el) => {
+    if (!confirm('Remove all ' + el.dataset.meal.toLowerCase() + ' foods for this day?')) return;
+    S.foods[UI.date] = (S.foods[UI.date] || []).filter(e => e.meal !== el.dataset.meal);
+    save(); closeSheet(); render();
+  },
+  pickMeal: (el) => {
+    const m = S.meals[+el.dataset.i]; if (!m) return;
+    const meal = pendingMeal || guessMeal();
+    S.foods[UI.date] = (S.foods[UI.date] || []).concat(m.items.map(f => Object.assign(stripEntry(f), { meal, id: uid() })));
+    save(); closeSheet(); render(); toast('Added ' + m.name + ' to ' + meal);
+  },
+  delMeal: (el) => { if (confirm('Delete this saved meal?')) { S.meals.splice(+el.dataset.i, 1); save(); render(); } },
+  pickRecipe: (el) => { const r = S.recipes[+el.dataset.i]; if (r) openConfirm(Object.assign(recipeFood(r), { meal: pendingMeal })); },
+  newRecipe: () => { recipeDraft = { id: uid(), name: '', servings: 4, items: [] }; openRecipe(); },
+  editRecipe: (el) => { recipeDraft = JSON.parse(JSON.stringify(S.recipes[+el.dataset.i])); openRecipe(); },
+  backToRecipe: () => openRecipe(),
+  recipeAddIng: () => { addTarget = 'recipe'; openAddFood(); },
+  recipeDelIng: (el) => { recipeDraft.items.splice(+el.dataset.i, 1); openRecipe(); },
+  saveRecipe: () => {
+    const r = recipeDraft; r.name = ($('#rName').value || '').trim(); r.servings = num($('#rServ').value);
+    if (!r.name) { toast('Give the recipe a name'); return; }
+    if (!r.items.length) { toast('Add at least one ingredient'); return; }
+    if (r.servings <= 0) { toast('Enter how many servings it makes'); return; }
+    const i = S.recipes.findIndex(x => x.id === r.id);
+    if (i >= 0) S.recipes[i] = r; else S.recipes.push(r);
+    S.recipes.sort((a, b) => a.name.localeCompare(b.name));
+    save(); closeSheet(); render(); toast('Recipe saved. Find it under Add food.');
+  },
+  deleteRecipe: () => {
+    if (!confirm('Delete this recipe? Foods you already logged stay.')) return;
+    S.recipes = S.recipes.filter(x => x.id !== recipeDraft.id); save(); closeSheet(); render();
+  },
+  applySmart: (el) => {
+    const v = +el.dataset.v, g = S.settings.goals;
+    g.cal = v; g.carbs = Math.max(50, Math.round((v - num(g.protein) * 4 - num(g.fat) * 9) / 4));
+    save(); render(); toast('Calorie goal set to ' + v);
+  },
+  // body extras
+  saveMeasure: () => {
+    const rec = {}; let any = false;
+    $$('[data-meas]').forEach(i => { const v = numOrNull(i.value); if (v != null) { rec[i.dataset.meas] = v; any = true; } });
+    if (any) S.measure[UI.date] = rec; else delete S.measure[UI.date];
+    save(); render(); toast('Measurements saved');
+  },
+  addPhoto: () => $('#photoFile').click(),
+  viewPhoto: (el) => viewPhoto(el.dataset.id),
+  delPhoto: async (el) => {
+    if (!confirm('Delete this photo from your phone?')) return;
+    await Store.photoDel(el.dataset.id); closeSheet(); render(); toast('Photo deleted');
+  },
+  exportPhotos: () => exportPhotos(),
+  // exercise library
+  library: () => openLibrary({ mode: 'browse' }),
+  libShow: (el) => showExercise(el.dataset.id),
+  libBack: () => renderLibShell(),
+  libMore: () => { lib.shown += 40; listLib(); },
+  libAddWorkout: (el) => {
+    const e = EX.find(x => x.id === el.dataset.id), w = S.workouts[UI.date]; if (!e || !w) return;
+    w.exercises.push({ name: e.n, exId: e.id, sets: newSetsFor(e.n) });
+    save(); closeSheet(); render(); toast('Added ' + e.n);
+  },
+  libAddSplit: (el) => {
+    const e = EX.find(x => x.id === el.dataset.id); if (!e) return;
+    const day = el.dataset.day != null ? +el.dataset.day : +$('#libDay').value;
+    const d = S.split[day];
+    if (!d.exercises.some(x => x.toLowerCase() === e.n.toLowerCase())) d.exercises.push(e.n);
+    save(); if (UI.tab === 'more') render();
+    toast('Added to Day ' + (day + 1));
+    if (lib.mode === 'split') renderLibShell();
+  },
+  splitLib: (el) => { persistSplitInputs(); save(); openLibrary({ mode: 'split', day: +el.dataset.i }); },
+  exInfo: async (el) => {
+    const ex = S.workouts[UI.date].exercises[+el.dataset.ei];
+    try { await loadEx(); } catch (e) { toast('Could not load the library. Check your internet.'); return; }
+    const hit = EX.find(x => x.id === ex.exId) || EX.find(x => x.n.toLowerCase() === ex.name.toLowerCase());
+    if (hit) { lib = { mode: 'view', day: null, q: '', muscle: '', equip: '', shown: 40 }; showExercise(hit.id); }
+    else openLibrary({ mode: 'browse', q: ex.name.split(/\s+/)[0] });
+  },
   tab: (el) => { UI.tab = el.dataset.tab; if (UI.tab === 'week') UI.weekOf = weekStart(UI.date); render(); window.scrollTo(0, 0); },
   day: (el) => { UI.date = addDays(UI.date, +el.dataset.n); render(); },
   goToday: () => { UI.date = todayKey(); render(); },
@@ -984,10 +1422,11 @@ const actions = {
     ex.sets.push({ w: prev ? prev.w : '', r: '' }); save(); render();
   },
   delSet: (el) => { S.workouts[UI.date].exercises[+el.dataset.ei].sets.splice(+el.dataset.si, 1); save(); render(); },
-  addExercise: () => {
+  addExercise: () => openLibrary({ mode: 'workout' }),
+  addCustomExercise: () => {
     const n = prompt('Exercise name?'); if (!n || !n.trim()) return;
-    const last = lastSetsFor(n, UI.date);
-    S.workouts[UI.date].exercises.push({ name: n.trim(), sets: Array.from({ length: last ? last.sets.length : 3 }, () => ({ w: '', r: '' })) });
+    closeSheet();
+    S.workouts[UI.date].exercises.push({ name: n.trim(), sets: newSetsFor(n) });
     save(); render();
   },
   exMenu: (el) => {
@@ -1027,20 +1466,16 @@ const actions = {
   saveGoals: () => {
     $$('[data-goal]').forEach(i => { S.settings.goals[i.dataset.goal] = num(i.value); });
     S.settings.goalWeight = $('#goalW').value; S.settings.units = $('#units').value;
+    S.settings.waterGoal = num($('#waterGoal').value); S.settings.lossRate = num($('#lossRate').value);
     save(); render(); toast('Goals saved');
   },
-  saveSplit: () => {
-    S.split = S.split.map((d, i) => ({
-      name: ($(`[data-split-name="${i}"]`).value || '').trim() || 'Day ' + (i + 1),
-      exercises: $(`[data-split-ex="${i}"]`).value.split('\n').map(s => s.trim()).filter(Boolean),
-    }));
-    save(); render(); toast('Split saved');
-  },
+  saveSplit: () => { persistSplitInputs(); save(); render(); toast('Split saved'); },
   delFav: (el) => { S.favorites.splice(+el.dataset.i, 1); save(); render(); },
   wipe: () => {
     if (!confirm('Erase ALL food, workouts and body data on this phone? This cannot be undone.')) return;
     if (!confirm('Are you sure? Make a backup first if you might want it.')) return;
-    S = defaultState(); save(); render(); toast('Erased');
+    S = defaultState(); save();
+    Store.photoAll().then(ps => Promise.all(ps.map(p => Store.photoDel(p.id)))).then(() => { render(); toast('Erased'); });
   },
 };
 
@@ -1059,6 +1494,8 @@ document.addEventListener('change', (e) => {
     save(); updateWorkoutStats();
   } else if (t.id === 'wNotes') {
     S.workouts[UI.date].notes = t.value; save();
+  } else if (t.id === 'photoFile' && t.files[0]) {
+    addPhotoFile(t.files[0]); t.value = '';
   } else if (t.id === 'importFile' && t.files[0]) {
     importBackup(t.files[0]); t.value = '';
   }
@@ -1085,7 +1522,7 @@ document.addEventListener('input', (e) => {
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal };
 </script>
 </body>
 </html>
