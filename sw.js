@@ -1,7 +1,7 @@
 // Offline support. App files: try the network first (so updates show up),
 // fall back to the saved copy when there is no signal.
 // Food lookups (Open Food Facts) are never cached here.
-const CACHE = 'bigoh-v5';
+const CACHE = 'bigoh-v6';
 const IMG_CACHE = 'bigoh-exercise-images';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './zxing.min.js', './exercises.json', './basic-foods.json',
@@ -29,7 +29,8 @@ self.addEventListener('fetch', (e) => {
   }
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache: always ask GitHub if there is a newer copy (it otherwise keeps an old one for 10 minutes)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();

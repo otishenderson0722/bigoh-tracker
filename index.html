@@ -958,6 +958,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
+const APP_VERSION = '2026-12-05 food-fix';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1034,6 +1035,7 @@ function renderMore() {
     const p = await navigator.storage.persisted();
     el.textContent = p ? '🔒 This phone has marked your data as “keep”.' : '';
   }, 0);
+  h += `<div class="muted small" style="text-align:center;margin:16px 0">App version ${APP_VERSION}</div>`;
   return h;
 }
 
@@ -1705,7 +1707,7 @@ document.addEventListener('input', (e) => {
   } catch (e) {}
   render();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
   // When the app comes back after midnight, move to the new day
   let lastToday = todayKey();
   document.addEventListener('visibilitychange', () => {
