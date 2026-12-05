@@ -363,7 +363,7 @@ function openAddFood(meal) {
   pendingMeal = meal || pendingMeal || guessMeal();
   openSheet(`<div class="sheethead"><h2 style="margin:0">${addTarget === 'recipe' ? 'Add ingredient' : 'Add food'}</h2><button class="ghost" data-act="${addTarget === 'recipe' ? 'backToRecipe' : 'closeSheet'}">${addTarget === 'recipe' ? '‹ Back to recipe' : 'Close'}</button></div>
     <div class="grid2"><button class="primary" data-act="scan">📷 Scan barcode</button><button data-act="manual">✏️ Type it in</button></div>
-    <label>Search your foods, or search online</label>
+    <label>Search foods (plain foods like chicken, rice, eggs are built in)</label>
     <div class="row"><input id="q" placeholder="e.g. chicken breast" autocomplete="off" enterkeyhint="search"><button data-act="searchOnline">Online</button></div>
     <div id="results"></div>`);
   $('#q').addEventListener('input', () => showLocalResults($('#q').value));
@@ -404,7 +404,31 @@ function showLocalResults(q) {
   h += `</div><div class="card"><h3>🕘 Recent</h3>`;
   h += recs.length ? recs.slice(0, 25).map(([f, i]) => foodRow(f, 'rec', i)).join('') : `<div class="muted small" style="margin-top:6px">${q ? 'No match. Tap “Online” to search the free food database.' : 'Foods you add will show up here.'}</div>`;
   h += `</div>`;
+  if (q.length >= 2) h += `<div class="card" id="basicCard"><h3>🥩 Everyday foods (USDA)</h3><div id="basicList" class="muted small" style="margin-top:6px">Searching…</div></div>`;
   $('#results').innerHTML = h;
+  if (q.length >= 2) showBasicResults(q);
+}
+
+/* Built-in everyday foods: USDA SR Legacy (public domain), via the TempoLife dataset. Values per 100 g. */
+let BASIC = null, lastBasic = [];
+async function loadBasic() { if (!BASIC) { const r = await fetch('basic-foods.json'); BASIC = await r.json(); BASIC.forEach(b => { b.lc = b[0].toLowerCase(); }); } return BASIC; }
+function basicFood(b) {
+  const per100 = { cal: b[1], protein: b[2], carbs: b[3], fat: b[4], fiber: b[5], sugar: b[6], sodium: b[7] };
+  const perG = Object.fromEntries(NUTS.map(n => [n.k, Math.round(num(per100[n.k]) / 100 * 10000) / 10000]));
+  const perOz = Object.fromEntries(NUTS.map(n => [n.k, Math.round(num(per100[n.k]) * 0.2835 * 10) / 10]));
+  return { name: b[0], brand: '', barcode: '', bases: [{ label: 'g', per: perG }, { label: 'oz (28 g)', per: perOz }], baseIdx: 0, amount: 100, servingGrams: 28.35 };
+}
+async function showBasicResults(q) {
+  try { await loadBasic(); } catch (e) { if ($('#basicList')) $('#basicList').textContent = 'Could not load the built-in list.'; return; }
+  const box = $('#basicList'); if (!box || ($('#q') && $('#q').value.trim().toLowerCase() !== q)) return;
+  const words = q.split(/[\s,]+/).filter(Boolean);
+  const hits = BASIC.filter(b => words.every(w => b.lc.includes(w)));
+  const score = (b) => (b.lc.startsWith(words[0]) ? 0 : 100) + (/\braw\b/.test(b.lc) ? 0 : /\bcooked|roasted|grilled|baked|boiled\b/.test(b.lc) ? 5 : 20) + b.lc.length / 10;
+  lastBasic = hits.sort((a, b) => score(a) - score(b)).slice(0, 25);
+  box.classList.remove('muted', 'small');
+  box.innerHTML = lastBasic.length ? lastBasic.map((b, i) => `<div class="item" data-act="pickFood" data-src="basic" data-i="${i}">
+    <div class="grow"><div class="name">${esc(b[0])}</div><div class="muted small">per 100 g: ${r0(b[1])} cal · ${r1(b[2])} g protein</div></div></div>`).join('')
+    : '<div class="muted small">No match in the built-in list. Try fewer words, or tap “Online”.</div>';
 }
 
 const foodKey = (f) => (f.barcode || '') + '|' + (f.name || '').toLowerCase() + '|' + (f.brand || '').toLowerCase();
@@ -529,7 +553,8 @@ function renderPerFields() {
 }
 function renderDraftTotal() {
   const t = entryTotals(draft.food);
-  $('#fTotal').innerHTML = `<div class="row between"><b>This adds</b><b>${r0(t.cal)} cal</b></div>
+  const empty = NUTS.every(n => !num(draft.food.bases[draft.food.baseIdx].per[n.k]));
+  $('#fTotal').innerHTML = (empty ? `<div class="warn" style="margin-bottom:6px">⚠️ This food has no nutrition numbers yet. Type them under “Nutrition numbers” below, or close this and search the food instead.</div>` : '') + `<div class="row between"><b>This adds</b><b>${r0(t.cal)} cal</b></div>
     <div class="muted small">Protein ${r1(t.protein)}g · Carbs ${r1(t.carbs)}g · Fat ${r1(t.fat)}g · Fiber ${r1(t.fiber)}g · Sugar ${r1(t.sugar)}g · Sodium ${r0(t.sodium)}mg</div>`;
 }
 function saveDraft() {
@@ -998,7 +1023,7 @@ function renderMore() {
   </div>
 
   <div class="card"><h2>Danger zone</h2><button class="danger big" data-act="wipe">Erase all data on this phone</button></div>
-  <div class="muted small" style="text-align:center;margin:10px 0">Big OH Tracker · private, free, no account · food data from Open Food Facts</div>`;
+  <div class="muted small" style="text-align:center;margin:10px 0">Big OH Tracker · private, free, no account · food data from Open Food Facts and USDA (via TempoLife dataset, CC-BY-4.0)</div>`;
   setTimeout(async () => {
     const el = $('#persistMsg'); if (!el || !navigator.storage || !navigator.storage.persisted) return;
     const p = await navigator.storage.persisted();
@@ -1513,7 +1538,7 @@ const actions = {
   searchOnline: () => searchOnline(),
   pickFood: (el) => {
     const i = +el.dataset.i;
-    const f = el.dataset.src === 'fav' ? S.favorites[i] : el.dataset.src === 'rec' ? S.recents[i] : lastOnline[i];
+    const f = el.dataset.src === 'fav' ? S.favorites[i] : el.dataset.src === 'rec' ? S.recents[i] : el.dataset.src === 'basic' ? (lastBasic[i] && basicFood(lastBasic[i])) : lastOnline[i];
     if (f) openConfirm(Object.assign({}, f, { meal: pendingMeal }));
   },
   saveFood: () => saveDraft(),

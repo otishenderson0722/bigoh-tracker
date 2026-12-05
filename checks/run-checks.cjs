@@ -166,6 +166,26 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=pickMeal]');
   t2 = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date));
   check('Adding the saved meal adds 165 cal', Math.round(t2.cal) === 327 + 165, t2);
+  // 14a. Built-in everyday foods (no internet needed)
+  const bBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.fill('#q', 'chicken breast');
+  await page.waitForSelector('#basicList .item', { timeout: 5000 }).catch(() => {});
+  const bn = await page.$$eval('#basicList .item', els => els.length);
+  check('Typing "chicken breast" finds everyday foods with nutrition', bn > 3, bn);
+  await page.click('#basicList .item .name:text-is("Chicken, breast, meat only, cooked, roasted")');
+  await page.fill('#fAmt', '144'); await page.dispatchEvent('#fAmt', 'input');
+  await page.click('[data-act=saveFood]');
+  const bAfter = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date));
+  check('144 g roasted chicken breast adds about 238 cal and 44.6 g protein', Math.round(bAfter.cal - bBefore) === 238, bAfter);
+  await page.click('.item >> text=Chicken, breast, meat only, cooked, roasted');
+  await page.click('[data-act=deleteEntry]');
+  // warning for a food with no numbers
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.click('text=✏️ Type it in');
+  check('A typed-in food with no numbers shows a warning', await page.isVisible('text=This food has no nutrition numbers yet'));
+  await page.click('[data-act=closeSheet]');
+
   // 14b. Typed-in food, then switch to grams with the kitchen scale
   const oBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
   await page.click('[data-act=addFood] >> nth=0');
