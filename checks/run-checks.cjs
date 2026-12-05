@@ -125,6 +125,8 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
     delete S.workouts['2001-01-01']; delete S.workouts['2001-01-08'];
     return e;
   });
+  const firstRes = await page.evaluate(() => { const B = window.__bigoh; B.S.workouts['2001-02-01'] = { day: null, name: 'New', exercises: [{ name: 'Brand New Move', sets: [{ w: 20, r: 10 }] }] }; const e = B.evalWorkout('2001-02-01'); delete B.S.workouts['2001-02-01']; return e; });
+  check('A first-time exercise counts as a record', firstRes.prs.some(x => /Brand New Move 20 lb \(first time\)/.test(x)) && firstRes.parts[2].pts === 5, firstRes.prs);
   check('Bodyweight sets count as work and push-up reps can be a record', bwRes.parts[1].pts === 30 && bwRes.prs.some(x => /18 reps \(was 15\)/.test(x)), bwRes);
   check('Score shows effort, time and heart rate', /8 out of 10/.test(sc) && /55 minutes/.test(sc) && /averaged 128/.test(sc), sc);
   

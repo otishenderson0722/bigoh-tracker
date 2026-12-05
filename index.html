@@ -814,7 +814,8 @@ function evalWorkout(k) {
     let before = null;
     for (const x of Object.keys(S.workouts)) if (x < k) for (const e2 of S.workouts[x].exercises) if (e2.name.trim().toLowerCase() === nm)
       for (const st of e2.sets) if (done(st) && (bwEx ? !(num(st.w) > 0) : num(st.w) > 0)) before = Math.max(before || 0, val(st));
-    if (before != null && best > before) prs.push(bwEx ? `${ex.name} ${best} reps (was ${before})` : `${ex.name} ${best} ${S.settings.units} (was ${before})`);
+    if (before == null) prs.push(bwEx ? `${ex.name} ${best} reps (first time)` : `${ex.name} ${best} ${S.settings.units} (first time)`);
+    else if (best > before) prs.push(bwEx ? `${ex.name} ${best} reps (was ${before})` : `${ex.name} ${best} ${S.settings.units} (was ${before})`);
   }
   const parts = [];
   const comp = planned ? did / planned : 0;
@@ -822,7 +823,7 @@ function evalWorkout(k) {
   const ratio = prevVol ? vol / prevVol : null;
   parts.push({ l: 'Work vs last time', pts: ratio == null ? 20 : Math.round(Math.max(0, Math.min(1, (ratio - 0.7) / 0.3)) * 30), max: 30,
     t: ratio == null ? 'First time for this workout' : `${r0(vol).toLocaleString()} vs ${r0(prevVol).toLocaleString()} ${S.settings.units} (${ratio >= 1 ? '+' : ''}${r0((ratio - 1) * 100)}%)` });
-  parts.push({ l: 'New records', pts: prevK || prs.length ? Math.min(15, prs.length * 5) : 10, max: 15, t: prs.length ? prs.join(', ') : 'None this time' });
+  parts.push({ l: 'New records', pts: Math.min(15, prs.length * 5), max: 15, t: prs.length ? prs.join(', ') : 'None this time' });
   const rpe = num(w.rpe);
   parts.push({ l: 'Effort', pts: !rpe ? 8 : rpe >= 7 && rpe <= 9 ? 15 : rpe === 6 || rpe === 10 ? 10 : 5, max: 15, t: rpe ? `${rpe} out of 10` : 'Not rated' });
   const mins = num(w.minutes);
@@ -1105,7 +1106,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 bodyweight';
+const APP_VERSION = '2026-12-05 records';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
