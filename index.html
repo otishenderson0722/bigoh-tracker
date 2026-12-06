@@ -234,9 +234,13 @@ function migrate(s) {
   for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
   for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
-  if (!s.tplAdded) { // add the worksheet workouts once (keeps your own)
-    for (const t of WORKOUT_TEMPLATES) if (!s.split.some(x => x.name.toLowerCase() === t.name.toLowerCase())) s.split.push(JSON.parse(JSON.stringify(t)));
-    s.tplAdded = true;
+  if ((s.tplV || 0) < 2) { // add the worksheet workouts (v2 = exactly as on the sheet); keeps your own
+    for (const t of WORKOUT_TEMPLATES) {
+      const copy = { name: t.name, sheet: true, sets: 1, exercises: t.exercises.slice() };
+      const i = s.tplAdded ? s.split.findIndex(x => x.name === t.old || x.name === t.name) : s.split.findIndex(x => x.name.toLowerCase() === t.name.toLowerCase());
+      if (i >= 0 && s.tplAdded) s.split[i] = copy; else if (i < 0) s.split.push(copy);
+    }
+    s.tplAdded = true; s.tplV = 2;
   }
   return s;
 }
@@ -785,24 +789,34 @@ function lastSetsFor(name, k) {
 }
 const setsText = (sets) => sets.map(s => `${s.w || 0}×${s.r || 0}`).join(', ');
 
-/* Workouts from Otis's worksheet, set up for dumbbells, TRX and a bench.
-   No pull-up bar, so pull-ups and chin-ups are TRX rows (rename any you like). */
+/* Workouts exactly as on Otis's worksheet: every numbered move, in order, one set each
+   (moves repeat in the second round, just like the sheet). */
 const WORKOUT_TEMPLATES = [
-  { name: 'Chest & Back', sets: 2, exercises: ['Standard Push-Ups', 'TRX Wide Row (for wide pull-ups)', 'Military Push-Ups', 'TRX Underhand Row (for chin-ups)', 'Wide Fly Push-Ups', 'TRX Close-Grip Row (for close-grip pull-ups)', 'Decline Push-Ups', 'Heavy Pants (dumbbell row)', 'Diamond Push-Ups', 'Lawnmowers', 'Dive-Bomber Push-Ups', 'Back Flys'] },
-  { name: 'Shoulders, Biceps & Triceps', sets: 2, exercises: ['Alternating Shoulder Presses', 'In & Out Bicep Curls', 'Two-Arm Triceps Kickback', 'Deep Swimmer’s Presses', 'Full Supination Concentration Curls', 'Chair Dips (bench dips)', 'Upright Rows', 'Static Arm Curls', 'Flip-Grip Twist Triceps Kickbacks', 'Seated Two-Angle Shoulder Flys', 'Crouching Cohen Curls', 'Lying Triceps Extensions'] },
-  { name: 'Legs & Back', sets: 1, exercises: ['Balanced Lunges', 'Calf-Raise Squats', 'TRX Underhand Row (for chin-ups)', 'Super Skaters', 'Wall Squats', 'TRX Wide Row (for wide pull-ups)', 'Step Back Lunge', 'Alternating Side Lunge', 'TRX Close-Grip Row (for close-grip pull-ups)', 'Single-Leg Wall Squat', 'Deadlift Squats', 'TRX Switch-Grip Row (for switch-grip pull-ups)', 'Three-Way Lunge', 'Sneaky Lunge', 'Chair Salutations', 'Toe-Roll Iso Lunge', 'Groucho Walk', 'Calf Raises'] },
-  { name: 'Chest, Shoulders & Triceps', sets: 1, exercises: ['Slow-Motion 3-in-1 Push-Ups', 'In & Out Shoulder Flys', 'Chair Dips (bench dips)', 'Plange Push-Ups', 'Pike Presses', 'Side Tri-Rises', 'Floor Flys', 'Scarecrows', 'Overhead Triceps Extensions', 'Two-Twitch Speed Push-Ups', 'Y-Presses', 'Lying Triceps Extensions', 'Side-to-Side Push-Ups', 'Pour Flys', 'Side-Leaning Triceps Extensions', 'One-Arm Push-Ups', 'Weighted Circles', 'Throw the Bomb', 'Clap or Plyo Push-Ups', 'Slo-Mo Throws', 'Front-to-Back Triceps Extensions'] },
-  { name: 'Back & Biceps', sets: 1, exercises: ['TRX Wide Row (for wide pull-ups)', 'Lawnmowers', 'Twenty-Ones', 'One-Arm Cross-Body Curls', 'TRX Switch-Grip Row (for switch-grip pull-ups)', 'Elbows-Out Lawnmowers', 'Standing Bicep Curls', 'One-Arm Concentration Curls', 'TRX Close-Grip Row (for close-grip pull-ups)', 'Reverse Grip Bent-Over Rows', 'Open-Arm Curls', 'Static Arm Curls', 'TRX Underhand Row (for chin-ups)', 'Congdon Locomotives', 'Crouching Cohen Curls', 'One-Arm Corkscrew Curls', 'Seated Bent-Over Back Flys', 'Curl-Up / Hammer Downs', 'Hammer Curls', 'TRX Max-Rep Row', 'Supermans'] },
-  { name: 'Full-Body Core', sets: 1, exercises: ['Stacked Foot / Staggered Hands Push-Ups', 'Banana Rolls', 'Leaning Crescent Lunges', 'Squat Runs', 'Sphinx Push-Ups', 'Bow to Boat', 'Low Lateral Skaters', 'Lunge & Reach', 'Prison Cell Push-Ups', 'Side Hip Raise', 'Squat X-Press', 'Plank to Chaturanga Run', 'Walking Push-Ups', 'Superman Banana', 'Lunge Kickback Curl Press', 'Towel Hoppers', 'Reach High & Under Push-Ups', 'Steam Engine', 'Dreya Rolls', 'Plank to Chaturanga Iso', 'Halfback', 'Table Dip Leg Raises'] },
-  { name: 'Abs', sets: 1, exercises: ['In & Outs', 'Seated Bicycles', 'Reverse Bicycles', 'Seated Crunchy Frogs', 'Crossed Leg / Wide Leg Sit-Ups', 'Fifer Scissors', 'Hip Rock ’n’ Raise', 'Pulse-Ups (Heels to Heaven)', 'Roll-Up / V-Up Combos', 'Oblique V-Ups', 'Leg Climbs', 'Mason Twist'] },
+  { name: 'Chest & Back', old: 'Chest & Back', sheet: true, sets: 1, exercises: ['Standard Push-Ups', 'Wide Front Pull-Ups', 'Military Push-Ups', 'Reverse Grip Chin-Ups', 'Wide Fly Push-Ups', 'Closed Grip Overhand Pull-Ups', 'Decline Push-Ups', 'Heavy Pants', 'Diamond Push-Ups', 'Lawnmowers', 'Dive-Bomber Push-Ups', 'Back Flys',
+    'Wide Front Pull-Ups', 'Standard Push-Ups', 'Reverse Grip Chin-Ups', 'Military Push-Ups', 'Closed Grip Overhand Pull-Ups', 'Wide Fly Push-Ups', 'Heavy Pants', 'Decline Push-Ups', 'Lawnmowers', 'Diamond Push-Ups', 'Back Flys', 'Dive-Bomber Push-Ups'] },
+  { name: 'Shoulders & Arms', old: 'Shoulders, Biceps & Triceps', sheet: true, sets: 1, exercises: ['Alternating Shoulder Presses', 'In & Out Bicep Curls', 'Two-Arm Triceps Kickback', 'Alternating Shoulder Presses', 'In & Out Bicep Curls', 'Two-Arm Triceps Kickback',
+    'Deep Swimmer’s Presses', 'Full Supination Concentration Curls', 'Chair Dips', 'Deep Swimmer’s Presses', 'Full Supination Concentration Curls', 'Chair Dips',
+    'Upright Rows', 'Static Arm Curls', 'Flip-Grip Twist Triceps Kickbacks', 'Upright Rows', 'Static Arm Curls', 'Flip-Grip Twist Triceps Kickbacks',
+    'Seated Two-Angle Shoulder Flys', 'Crouching Cohen Curls', 'Lying-Down Triceps Extensions', 'Seated Two-Angle Shoulder Flys', 'Crouching Cohen Curls', 'Lying-Down Triceps Extensions',
+    'In & Out Straight-Arm Shoulder Flys', 'Congdon Curls', 'Side Tri-Rises', 'In & Out Straight-Arm Shoulder Flys', 'Congdon Curls', 'Side Tri-Rises'] },
+  { name: 'Legs & Back', old: 'Legs & Back', sheet: true, sets: 1, exercises: ['Balanced Lunges', 'Calf-Raise Squats', 'Reverse Grip Chin-Ups', 'Super Skaters', 'Wall Squats', 'Wide Front Pull-Ups', 'Step Back Lunge', 'Alternating Side Lunge', 'Closed Grip Overhand Pull-Ups', 'Single-Leg Wall Squat', 'Deadlift Squats', 'Switch Grip Pull-Ups',
+    'Three-Way Lunge', 'Sneaky Lunge', 'Reverse Grip Chin-Ups', 'Chair Salutations', 'Toe-Roll Iso Lunge', 'Wide Front Pull-Ups', 'Groucho Walk', 'Calf Raises', 'Closed Grip Overhand Pull-Ups', '80/20 Siebers Speed Squats', 'Switch Grip Pull-Ups'] },
+  { name: 'Full-Body Core', old: 'Full-Body Core', sheet: true, sets: 1, exercises: ['Stacked Foot / Staggered Hands Push-Ups', 'Banana Rolls', 'Leaning Crescent Lunges', 'Squat Runs', 'Sphinx Push-Ups', 'Bow to Boat', 'Low Lateral Skaters', 'Lunge & Reach',
+    'Prison Cell Push-Ups', 'Side Hip Raise', 'Squat X-Press', 'Plank to Chaturanga Run', 'Walking Push-Ups', 'Superman Banana', 'Lunge Kickback Curl Press', 'Towel Hoppers',
+    'Reach High & Under Push-Ups', 'Steam Engine', 'Dreya Rolls', 'Plank to Chaturanga Iso', 'Halfback', 'Table Dip Leg Raises'] },
+  { name: 'Chest, Shoulders & Triceps', old: 'Chest, Shoulders & Triceps', sheet: true, sets: 1, exercises: ['Slow-Motion 3-in-1 Push-Ups', 'In & Out Shoulder Flys', 'Chair Dips', 'Plange Push-Ups', 'Pike Presses', 'Side Tri-Rises', 'Floor Flys', 'Scarecrows', 'Overhead Triceps Extensions', 'Two-Twitch Speed Push-Ups', 'Y-Presses', 'Lying Triceps Extensions',
+    'Side-to-Side Push-Ups', 'Pour Flys', 'Side-Leaning Triceps Extensions', 'One-Arm Push-Ups', 'Weighted Circles', 'Throw the Bomb', 'Clap or Plyo Push-Ups', 'Slo-Mo Throws', 'Front-to-Back Triceps Extensions', 'One-Arm Balance Push-Ups', 'Fly-Row-Presses', 'Dumbbell Cross-Body Blows'] },
+  { name: 'Back & Biceps', old: 'Back & Biceps', sheet: true, sets: 1, exercises: ['Wide Front Pull-Ups', 'Lawnmowers', 'Twenty-Ones', 'One-Arm Cross-Body Curls', 'Switch Grip Pull-Ups', 'Elbows-Out Lawnmowers', 'Standing Bicep Curls', 'One-Arm Concentration Curls', 'Corn Cob Pull-Ups', 'Reverse Grip Bent-Over Rows', 'Open-Arm Curls', 'Static Arm Curls',
+    'Towel Pull-Ups', 'Congdon Locomotives', 'Crouching Cohen Curls', 'One-Arm Corkscrew Curls', 'Chin-Ups', 'Seated Bent-Over Back Flys', 'Curl-Up / Hammer Downs', 'Hammer Curls', 'Max Rep Pull-Ups', 'Supermans', 'In-Out Hammer Curls', 'Strip-Set Curls'] },
+  { name: 'Abs', old: 'Abs', sheet: true, sets: 1, exercises: ['In & Outs', 'Seated Bicycles', 'Reverse Bicycles', 'Seated Crunchy Frogs', 'Crossed Leg / Wide Leg Sit-Ups', 'Fifer Scissors', 'Hip Rock ’n’ Raise', 'Pulse-Ups (Heels to Heaven)', 'Roll-Up / V-Up Combos', 'Oblique V-Ups', 'Leg Climbs', 'Mason Twist'] },
 ];
 // For "Build my own": home-gear moves per muscle (names match the workouts above so records line up)
 const MUSCLE_POOL = {
   Chest: ['Standard Push-Ups', 'Dumbbell Bench Press', 'Wide Fly Push-Ups', 'Dumbbell Flyes', 'Decline Push-Ups', 'Military Push-Ups', 'Floor Flys', 'Plange Push-Ups'],
-  Back: ['Lawnmowers', 'TRX Wide Row (for wide pull-ups)', 'Heavy Pants (dumbbell row)', 'TRX Underhand Row (for chin-ups)', 'Reverse Grip Bent-Over Rows', 'Back Flys', 'Elbows-Out Lawnmowers', 'Supermans'],
+  Back: ['Lawnmowers', 'Wide Front Pull-Ups', 'Heavy Pants', 'Reverse Grip Chin-Ups', 'Reverse Grip Bent-Over Rows', 'Back Flys', 'Elbows-Out Lawnmowers', 'Supermans'],
   Shoulders: ['Alternating Shoulder Presses', 'Upright Rows', 'In & Out Shoulder Flys', 'Y-Presses', 'Pike Presses', 'Scarecrows', 'Deep Swimmer’s Presses', 'Seated Two-Angle Shoulder Flys'],
   Biceps: ['Standing Bicep Curls', 'Hammer Curls', 'In & Out Bicep Curls', 'One-Arm Concentration Curls', 'Twenty-Ones', 'Crouching Cohen Curls', 'Static Arm Curls', 'One-Arm Corkscrew Curls'],
-  Triceps: ['Chair Dips (bench dips)', 'Two-Arm Triceps Kickback', 'Overhead Triceps Extensions', 'Lying Triceps Extensions', 'Diamond Push-Ups', 'Throw the Bomb', 'Side Tri-Rises', 'Flip-Grip Twist Triceps Kickbacks'],
+  Triceps: ['Chair Dips', 'Two-Arm Triceps Kickback', 'Overhead Triceps Extensions', 'Lying Triceps Extensions', 'Diamond Push-Ups', 'Throw the Bomb', 'Side Tri-Rises', 'Flip-Grip Twist Triceps Kickbacks'],
   Legs: ['Deadlift Squats', 'Step Back Lunge', 'Calf-Raise Squats', 'Dumbbell Romanian Deadlift', 'Alternating Side Lunge', 'Wall Squats', 'Three-Way Lunge', 'Calf Raises'],
   Abs: ['In & Outs', 'Seated Bicycles', 'Fifer Scissors', 'Oblique V-Ups', 'Mason Twist', 'Leg Climbs', 'Reverse Bicycles', 'Roll-Up / V-Up Combos'],
 };
@@ -820,6 +834,25 @@ function buildOwn(groups, per) {
   const mixed = [];
   for (let i = 0; i < per; i++) for (const l of byG) if (l[i]) mixed.push(l[i]);
   return mixed;
+}
+function openRoutine(i, picking) {
+  const d = S.split[i]; if (!d) return;
+  const uniq = [...new Set(d.exercises)];
+  const pull = d.exercises.some(n => /pull-up|chin-up/i.test(n));
+  if (!picking) {
+    openSheet(`<div class="sheethead"><h2 style="margin:0">${esc(d.name)}</h2><button class="ghost" data-act="closeSheet">‹ Back</button></div>
+      <button class="primary big" data-act="startWorkout" data-i="${i}">▶️ Do the full workout<br><span class="small">${d.exercises.length} ${d.sheet ? 'moves in order, 1 set each, like the sheet' : 'exercises'}</span></button>
+      <div class="spacer"></div><button class="big" data-act="routinePick" data-i="${i}">✋ Pick exercises myself<br><span class="small muted">Choose some of the ${uniq.length} exercises, 3 sets each</span></button>
+      ${pull ? '<div class="muted small" style="margin-top:10px">No pull-up bar? Do a TRX row instead (wide grip for wide pull-ups, palms up for chin-ups) and log it on the same line, so your records still line up.</div>' : ''}
+      <div class="card" style="margin-top:10px"><h3>What's in it</h3>${d.exercises.map((n, j) => `<div class="small" style="margin-top:3px">${j + 1}. ${esc(n)}</div>`).join('')}</div>`);
+    return;
+  }
+  UI.pickSel = UI.pickSel && UI.pickSel.i === i ? UI.pickSel : { i, names: [] };
+  const sel = UI.pickSel.names;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Pick exercises</h2><button class="ghost" data-act="openRoutine" data-i="${i}">‹ Back</button></div>
+    <div class="muted small">Tap the ones you want today. You can add more from the exercise library once you start.</div>
+    ${uniq.map(n => `<div class="item" data-act="pickToggle" data-n="${esc(n)}"><div style="font-size:24px;width:32px">${sel.includes(n) ? '✅' : '⬜'}</div><div class="grow name">${esc(n)}</div></div>`).join('')}
+    <div class="spacer"></div><button class="primary big" data-act="pickStart" ${sel.length ? '' : 'disabled style="opacity:.5"'}>▶️ Start with ${sel.length} exercise${sel.length === 1 ? '' : 's'}</button>`);
 }
 function lastRoutineDate(i) { return Object.keys(S.workouts).filter(k => S.workouts[k].day === i).sort().pop() || ''; }
 function openBuildOwn() {
@@ -844,7 +877,7 @@ function renderWorkout() {
     const last = lastWorkoutBefore(k);
     h += `<div class="card"><h2>Pick a workout</h2><div class="muted small" style="margin-bottom:8px">Any order, any day.${last ? ' Last time: <b>' + esc(last.name) + '</b>.' : ''}</div>
       <button class="primary big" style="margin-bottom:8px" data-act="buildOwn">🧩 Build my own (pick muscles)</button>
-      ${S.split.map((d, i) => { const ld = lastRoutineDate(i); return `<button class="big" style="margin-bottom:8px;text-align:left" data-act="startWorkout" data-i="${i}"><b>${esc(d.name)}</b><br><span class="muted small">${d.exercises.length} exercises${ld ? ' · last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) : ''}</span></button>`; }).join('')}
+      ${S.split.map((d, i) => { const ld = lastRoutineDate(i); return `<button class="big" style="margin-bottom:8px;text-align:left" data-act="openRoutine" data-i="${i}"><b>${esc(d.name)}</b><br><span class="muted small">${d.sheet ? d.exercises.length + ' moves, like the sheet' : d.exercises.length + ' exercises'}${ld ? ' · last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) : ''}</span></button>`; }).join('')}
       <button class="big" data-act="startWorkout" data-i="-1">Blank workout (add exercises as you go)</button>
       <div class="spacer"></div><button class="big" data-act="library">📚 Browse the exercise library</button>
       <div class="muted small" style="margin-top:8px">Add, change or delete workouts in the More tab.</div></div>`;
@@ -855,7 +888,8 @@ function renderWorkout() {
   }
   let vol = 0, sets = 0;
   for (const ex of w.exercises) for (const s of ex.sets) { if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); } }
-  h += `<div class="card"><div class="row between"><h2 style="margin:0">${esc(w.name)}</h2><button class="ghost" data-act="renameWorkout">Rename</button></div>
+  h += `<button class="ghost" style="margin-bottom:6px" data-act="backToList">‹ Back to workouts</button>
+  <div class="card"><div class="row between"><h2 style="margin:0">${esc(w.name)}</h2><button class="ghost" data-act="renameWorkout">Rename</button></div>
     <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div></div>`;
   if (w.score) h += scoreCard(evalWorkout(k));
   w.exercises.forEach((ex, ei) => {
@@ -1492,7 +1526,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-06 workouts';
+const APP_VERSION = '2026-12-06 workouts-2';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -2091,6 +2125,22 @@ const actions = {
     for (const k of Object.keys(S.workouts)) { const w = S.workouts[k]; if (w.day === i) w.day = null; else if (w.day > i) w.day--; }
     save(); render();
   },
+  openRoutine: (el) => openRoutine(+el.dataset.i, false),
+  routinePick: (el) => { UI.pickSel = { i: +el.dataset.i, names: [] }; openRoutine(+el.dataset.i, true); },
+  pickToggle: (el) => { const a = UI.pickSel.names, n = el.dataset.n, j = a.indexOf(n); if (j >= 0) a.splice(j, 1); else a.push(n); openRoutine(UI.pickSel.i, true); },
+  pickStart: () => {
+    const { i, names } = UI.pickSel; if (!names.length) return;
+    const d = S.split[i], k = UI.date;
+    const ordered = [...new Set(d.exercises)].filter(n => names.includes(n));
+    S.workouts[k] = { day: i, name: d.name + ' (my pick)', notes: '', startedAt: Date.now(), exercises: ordered.map(n => { const last = lastSetsFor(n, k); return { name: n, sets: Array.from({ length: last && last.sets.length > 1 ? last.sets.length : 3 }, () => ({ w: '', r: '' })) }; }) };
+    UI.pickSel = null; save(); closeSheet(); render(); window.scrollTo(0, 0);
+  },
+  backToList: () => {
+    const k = UI.date, w = S.workouts[k]; if (!w) return;
+    const logged = w.exercises.some(e => e.sets.some(st => st.r !== '' && st.r != null || st.w !== '' && st.w != null));
+    if (logged && !confirm('Go back to the workout list? The sets you typed for this workout will be removed.')) return;
+    delete S.workouts[k]; save(); render(); window.scrollTo(0, 0);
+  },
   buildOwn: () => { UI.own = UI.own || { groups: [], per: 3 }; openBuildOwn(); },
   ownToggle: (el) => { const g = el.dataset.g, a = UI.own.groups; const i = a.indexOf(g); if (i >= 0) a.splice(i, 1); else a.push(g); openBuildOwn(); },
   ownPer: (el) => { UI.own.per = +el.dataset.n; openBuildOwn(); },
@@ -2230,7 +2280,7 @@ const actions = {
   closeSheet: () => closeSheet(),
   codeGo: () => { const c = ($('#codeIn').value || '').replace(/\D/g, ''); if (c.length >= 6) gotCode(c); else toast('Type the numbers under the barcode'); },
   // workout
-  startWorkout: (el) => startWorkout(+el.dataset.i),
+  startWorkout: (el) => { closeSheet(); startWorkout(+el.dataset.i); window.scrollTo(0, 0); },
   addSet: (el) => {
     const ex = S.workouts[UI.date].exercises[+el.dataset.ei];
     const prev = ex.sets[ex.sets.length - 1];
@@ -2394,7 +2444,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate };
 </script>
 </body>
 </html>

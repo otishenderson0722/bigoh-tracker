@@ -84,8 +84,26 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
 
   // 6. Workout
   await page.click('#tabs >> text=Workout');
-  check('Workout tab lists the worksheet workouts', await page.isVisible('[data-act=startWorkout] >> text=Shoulders, Biceps & Triceps') && await page.isVisible('[data-act=startWorkout] >> text=Chest & Back'));
-  await page.click('[data-act=startWorkout][data-i="0"]');
+  check('Workout tab lists the worksheet workouts', await page.isVisible('[data-act=openRoutine] >> text=Shoulders & Arms') && await page.isVisible('[data-act=openRoutine] >> text=Chest & Back'));
+  // worksheet workout exactly as on the sheet
+  const cbI = await page.evaluate(() => window.__bigoh.S.split.findIndex(x => x.name === 'Chest & Back'));
+  await page.click(`[data-act=openRoutine][data-i="${cbI}"]`);
+  check('Picking a workout offers "full workout" or "pick myself"', await page.isVisible('#sheet >> text=Do the full workout') && await page.isVisible('#sheet >> text=Pick exercises myself'));
+  await page.click('#sheet [data-act=startWorkout]');
+  const cb = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date]);
+  check('Full Chest & Back is all 24 moves in sheet order, 1 set each', cb.exercises.length === 24 && cb.exercises[0].name === 'Standard Push-Ups' && cb.exercises[1].name === 'Wide Front Pull-Ups' && cb.exercises[23].name === 'Dive-Bomber Push-Ups' && cb.exercises.every(e => e.sets.length === 1), cb.exercises.length);
+  await page.click('[data-act=backToList]');
+  check('"Back to workouts" returns to the list', await page.isVisible('text=Pick a workout'));
+  await page.click(`[data-act=openRoutine][data-i="${cbI}"]`);
+  await page.click('#sheet [data-act=routinePick]');
+  await page.click('#sheet [data-act=pickToggle][data-n="Diamond Push-Ups"]');
+  await page.click('#sheet [data-act=pickToggle][data-n="Lawnmowers"]');
+  await page.click('#sheet [data-act=pickStart]');
+  const pk = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date]);
+  check('"Pick myself" starts only the chosen exercises, 3 sets each', pk.exercises.length === 2 && pk.exercises.every(e => e.sets.length === 3), pk.exercises.map(e => e.name));
+  await page.click('[data-act=backToList]');
+  await page.click('[data-act=openRoutine][data-i="0"]');
+  await page.click('#sheet [data-act=startWorkout]');
   await page.fill('[data-set=w][data-ei="0"][data-si="0"]', '135');
   await page.fill('[data-set=r][data-ei="0"][data-si="0"]', '10');
   await page.fill('[data-set=w][data-ei="0"][data-si="1"]', '135');
@@ -94,7 +112,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Workout counts sets and volume (135×10 + 135×8 = 2430)', stats.includes('2 sets') && stats.includes('2,430'), stats);
   // next day: suggestion + "last time"
   await page.click('[data-act=day][data-n="1"]');
-  check('Each workout shows when it was last done', (await page.textContent('[data-act=startWorkout][data-i="0"]')).includes('last done'));
+  check('Each workout shows when it was last done', (await page.textContent('[data-act=openRoutine][data-i="0"]')).includes('last done'));
   // build my own: shoulders + biceps + triceps
   await page.click('[data-act=buildOwn]');
   for (const g of ['Shoulders', 'Biceps', 'Triceps']) await page.click(`[data-act=ownToggle][data-g="${g}"]`);
@@ -104,7 +122,8 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const own = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date]);
   check('Started a Shoulders, Biceps, Triceps workout', own && own.name === 'Shoulders, Biceps, Triceps' && own.exercises.length === 6, own && own.name);
   await page.click('[data-act=deleteWorkout]');
-  await page.click('[data-act=startWorkout][data-i="0"]');
+  await page.click('[data-act=openRoutine][data-i="0"]');
+  await page.click('#sheet [data-act=startWorkout]');
   check('Shows last time for Bench press', await page.isVisible('text=135×10, 135×8'));
   // move buttons right on the exercise
   const n0 = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date].exercises.map(e => e.name));
@@ -450,6 +469,11 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Tapping the grade on a meal opens its rating with tips', await page.isVisible('#sheet >> text=How to make it better'));
   await page.click('[data-act=closeSheet]');
   await page.evaluate(() => { const B = window.__bigoh; B.S.foods[B.UI.date] = []; B.render(); });
+
+  // 18g. Phones that got the first version of the worksheet workouts are upgraded in place
+  const mg = await page.evaluate(() => { const m = window.__bigoh.migrate({ tplAdded: true, split: [{ name: 'My day', exercises: ['A'] }, { name: 'Shoulders, Biceps & Triceps', exercises: ['Chair Dips (bench dips)'] }], workouts: { '2001-05-01': { day: 1, name: 'Shoulders, Biceps & Triceps', exercises: [] } } });
+    return { names: m.split.map(x => x.name), n: m.split[1].exercises.length, v: m.tplV }; });
+  check('Old worksheet workouts are replaced in place by the exact sheet versions', mg.names[0] === 'My day' && mg.names[1] === 'Shoulders & Arms' && mg.n === 30 && mg.v === 2 && mg.names.length === 8, mg);
 
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
