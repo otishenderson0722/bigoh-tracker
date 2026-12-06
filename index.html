@@ -926,8 +926,8 @@ function openRunForm(r) {
     <div class="grid2">
       ${f('rnCad', 'Avg cadence', r.cad, 'steps/min')}${f('rnElev', 'Elevation gain (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.elev, '')}
       ${f('rnStride', 'Avg stride length (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.stride, '')}${f('rnOsc', 'Vertical oscillation (cm)', r.osc, 'e.g. 9.5')}
-      ${f('rnGct', 'Ground contact time (ms)', r.gct, 'e.g. 260')}${f('rnFloors', 'Floors climbed', r.floors, '')}
-      ${f('rnRec', 'Recovery time (hours)', r.rec, '')}
+      ${f('rnGct', 'Ground contact time (ms)', r.gct, 'e.g. 260')}${f('rnVr', 'Vertical ratio (%)', r.vr, 'e.g. 8.2')}
+      ${f('rnFloors', 'Floors climbed', r.floors, '')}${f('rnRec', 'Recovery time (hours)', r.rec, '')}
     </div>
     <label>Notes</label><textarea id="rnNotes" style="min-height:60px" placeholder="How did it feel? Weather, shoes, route…">${esc(r.notes || '')}</textarea>
     <div class="spacer"></div><button class="primary big" data-act="runSave" data-id="${isNew ? '' : r.id}">${isNew ? 'Save run' : 'Save changes'}</button>
@@ -977,10 +977,11 @@ function rateRun(d, r) {
   } else parts.push({ l: 'Heart-rate effort', max: 20, pts: 10, t: 'Add average heart rate from Garmin' });
   // Form (20): cadence, vertical oscillation, ground contact
   let form = 0, ft = [];
-  if (num(r.cad)) { const c = num(r.cad); form += c >= 165 ? 10 : c >= 155 ? 7 : 4; ft.push(`cadence ${c}`); if (c < 155) tips.push(`Cadence ${c} is low. Shorter, quicker steps (about 160–170 per minute) are easier on your knees.`); } else form += 5;
-  if (num(r.osc)) { const o = num(r.osc); form += o <= 9 ? 6 : o <= 11 ? 4 : 2; ft.push(`bounce ${o} cm`); if (o > 11) tips.push('Lots of up-and-down bounce. Think "run quiet": land under your hips and push back, not up.'); } else form += 3;
-  if (num(r.gct)) { const g = num(r.gct); form += g <= 260 ? 4 : g <= 300 ? 3 : 1; ft.push(`ground contact ${g} ms`); } else form += 2;
-  parts.push({ l: 'Running form', max: 20, pts: Math.min(20, form), t: ft.length ? ft.join(', ') : 'Add cadence and vertical oscillation from Garmin' });
+  if (num(r.cad)) { const c = num(r.cad); form += c >= 165 ? 8 : c >= 155 ? 6 : 3; ft.push(`cadence ${c}`); if (c < 155) tips.push(`Cadence ${c} is low. Shorter, quicker steps (about 160–170 per minute) are easier on your knees.`); } else form += 4;
+  if (num(r.osc)) { const o = num(r.osc); form += o <= 9 ? 4 : o <= 11 ? 3 : 1; ft.push(`bounce ${o} cm`); if (o > 11) tips.push('Lots of up-and-down bounce. Think "run quiet": land under your hips and push back, not up.'); } else form += 2;
+  if (num(r.vr)) { const v = num(r.vr); form += v <= 8 ? 4 : v <= 10 ? 3 : 1; ft.push(`vertical ratio ${v}%`); if (v > 10) tips.push(`Vertical ratio ${v}% is high: a lot of bounce for each step. Lower is more efficient (under 8% is great).`); } else form += 2;
+  if (num(r.gct)) { const g = num(r.gct); form += g <= 260 ? 4 : g <= 300 ? 3 : 1; ft.push(`ground contact ${g} ms`); if (g > 300) tips.push(`Ground contact ${g} ms is long. Quicker, lighter steps help (under 260 ms is great).`); } else form += 2;
+  parts.push({ l: 'Running form', max: 20, pts: Math.min(20, form), t: ft.length ? ft.join(', ') : 'Add cadence, vertical oscillation, vertical ratio and ground contact time from Garmin' });
   // Consistency (15): cardio sessions in the last 7 days
   const from = addDays(d, -6);
   const n7 = Object.keys(S.runs).filter(x => x >= from && x <= d).reduce((a, x) => a + S.runs[x].length, 0);
@@ -1672,7 +1673,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-06 runs-2';
+const APP_VERSION = '2026-12-06 runs-3';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -2359,7 +2360,7 @@ const actions = {
   runGo: (el) => { closeSheet(); UI.date = el.dataset.k; UI.tab = 'workout'; render(); window.scrollTo(0, 0); },
   runSave: (el) => {
     const v = (id) => { const x = $('#' + id).value.trim(); return x === '' ? null : num(x); };
-    const r = { type: $('#rnType').value, dist: v('rnDist'), sec: parseDur($('#rnTime').value), avgHr: v('rnAvgHr'), maxHr: v('rnMaxHr'), kcal: v('rnKcal'), teA: v('rnTeA'), teAn: v('rnTeAn'), vo2: v('rnVo2'), cad: v('rnCad'), elev: v('rnElev'), stride: v('rnStride'), osc: v('rnOsc'), gct: v('rnGct'), floors: v('rnFloors'), rec: v('rnRec'), notes: $('#rnNotes').value.trim() };
+    const r = { type: $('#rnType').value, dist: v('rnDist'), sec: parseDur($('#rnTime').value), avgHr: v('rnAvgHr'), maxHr: v('rnMaxHr'), kcal: v('rnKcal'), teA: v('rnTeA'), teAn: v('rnTeAn'), vo2: v('rnVo2'), cad: v('rnCad'), elev: v('rnElev'), stride: v('rnStride'), osc: v('rnOsc'), gct: v('rnGct'), vr: v('rnVr'), floors: v('rnFloors'), rec: v('rnRec'), notes: $('#rnNotes').value.trim() };
     if (!r.dist && !r.sec) { toast('Type at least the distance or the time'); return; }
     const k = UI.date; S.runs[k] = S.runs[k] || [];
     const old = el.dataset.id && S.runs[k].find(x => x.id === el.dataset.id);

@@ -503,11 +503,11 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=runNew]');
   await page.fill('#rnDist', '3.1'); await page.fill('#rnTime', '29:27'); await page.dispatchEvent('#rnTime', 'input');
   check('Pace is worked out as you type (9:30 /mi)', (await page.textContent('#rnPace')).includes('9:30'), await page.textContent('#rnPace'));
-  await page.fill('#rnAvgHr', '148'); await page.fill('#rnMaxHr', '171'); await page.fill('#rnCad', '162'); await page.fill('#rnOsc', '9.2'); await page.fill('#rnFloors', '4'); await page.fill('#rnKcal', '410');
+  await page.fill('#rnAvgHr', '148'); await page.fill('#rnMaxHr', '171'); await page.fill('#rnCad', '162'); await page.fill('#rnOsc', '9.2'); await page.fill('#rnVr', '7.9'); await page.fill('#rnGct', '255'); await page.fill('#rnFloors', '4'); await page.fill('#rnKcal', '410');
   await page.click('[data-act=runSave]');
   check('Saving a run shows Rate my run', await page.isVisible('#sheet >> text=Rate my run') && /\/100/.test(await page.textContent('#sheet')));
   const rn = await page.evaluate(() => { const B = window.__bigoh; const r = B.S.runs[B.UI.date][0]; return { r, x: B.rateRun(B.UI.date, r) }; });
-  check('Run keeps the Garmin numbers (cadence, bounce, floors)', rn.r.cad === 162 && rn.r.osc === 9.2 && rn.r.floors === 4 && rn.r.sec === 1767, rn.r);
+  check('Run keeps the Garmin numbers (cadence, bounce, floors)', rn.r.cad === 162 && rn.r.osc === 9.2 && rn.r.floors === 4 && rn.r.vr === 7.9 && rn.r.gct === 255 && rn.r.sec === 1767, rn.r);
   check('A faster, longer run with good form rates A or B', /A|B/.test(rn.x.grade), rn.x);
   await page.click('[data-act=closeSheet]');
   check('Run shows on the Workout tab with its grade', await page.isVisible('#runsCard [data-act=runRate]'));
