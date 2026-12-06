@@ -385,7 +385,7 @@ function renderFood() {
   for (const meal of MEALS) {
     const items = list.filter(e => e.meal === meal);
     const mc = items.reduce((s, e) => s + entryTotals(e).cal, 0);
-    h += `<div class="card"><div class="row between"><h2 style="margin:0">${meal}</h2><div class="row"><span class="muted">${r0(mc)} cal</span><button class="ghost" data-act="addFood" data-meal="${meal}">＋ Add</button><button class="ghost" data-act="mealMenu" data-meal="${meal}" aria-label="${meal} options">•••</button></div></div>`;
+    h += `<div class="card"><div class="row between"><h2 style="margin:0">${meal}</h2><div class="row">${rateBadge(k, meal)}<span class="muted">${r0(mc)} cal</span><button class="ghost" data-act="addFood" data-meal="${meal}">＋ Add</button><button class="ghost" data-act="mealMenu" data-meal="${meal}" aria-label="${meal} options">•••</button></div></div>`;
     if (!items.length) h += `<div class="muted small">Nothing yet</div>`;
     for (const e of items) {
       const t = entryTotals(e);
@@ -1127,6 +1127,71 @@ function suggToEntry(it) {
 }
 
 /* =========================================================
+   RATE MY MEAL: how well one meal fits losing fat while keeping muscle.
+   Each meal gets a share of your daily goals.
+   ========================================================= */
+const MEAL_SHARE = { Breakfast: 0.25, Lunch: 0.3, Dinner: 0.3, Snacks: 0.15 };
+function rateMeal(k, meal) {
+  const items = (S.foods[k] || []).filter(e => e.meal === meal);
+  if (!items.length) return null;
+  const g = S.settings.goals, share = MEAL_SHARE[meal] || 0.25;
+  const t = zeroNuts(); const per = items.map(e => ({ e, t: entryTotals(e) }));
+  for (const x of per) for (const n of NUTS) t[n.k] += x.t[n.k];
+  const tg = Object.fromEntries(NUTS.map(n => [n.k, num(g[n.k]) * share]));
+  const clamp = (v) => Math.max(0, Math.min(1, v));
+  const parts = [];
+  // Protein (35): the most important part for keeping muscle while losing weight
+  const pr = tg.protein ? t.protein / tg.protein : 1;
+  parts.push({ k: 'protein', l: 'Protein', max: 35, pts: Math.round(35 * clamp(pr / 0.9)), t: `${r0(t.protein)} g of about ${r0(tg.protein)} g for this meal` });
+  // Calories (30): close to the meal's share is best; going over costs the most
+  const cr = tg.cal ? t.cal / tg.cal : 1;
+  const calPts = cr <= 1.15 ? (cr >= 0.5 ? 30 : Math.round(30 * clamp(0.6 + cr * 0.8))) : Math.round(30 * clamp(1 - (cr - 1.15) / 0.6));
+  parts.push({ k: 'cal', l: 'Calories', max: 30, pts: calPts, t: `${r0(t.cal)} of about ${r0(tg.cal)} cal for this meal` });
+  // Fat (15) and carbs (10): fine up to the meal's share, lose points above it
+  const fr = tg.fat ? t.fat / tg.fat : 1;
+  parts.push({ k: 'fat', l: 'Fat', max: 15, pts: Math.round(15 * (fr <= 1.15 ? 1 : clamp(1 - (fr - 1.15) / 0.8))), t: `${r0(t.fat)} g of about ${r0(tg.fat)} g` });
+  const ar = tg.carbs ? t.carbs / tg.carbs : 1;
+  parts.push({ k: 'carbs', l: 'Carbs', max: 10, pts: Math.round(10 * (ar <= 1.2 ? 1 : clamp(1 - (ar - 1.2) / 0.8))), t: `${r0(t.carbs)} g of about ${r0(tg.carbs)} g` });
+  // Extras (10): fiber, sugar, sodium
+  let ex = 0; const exT = [];
+  if (!tg.fiber || t.fiber >= tg.fiber * 0.6) ex += 4; else exT.push('low fiber');
+  if (!tg.sugar || t.sugar <= tg.sugar * 1.2) ex += 3; else exT.push('high sugar');
+  if (!tg.sodium || t.sodium <= tg.sodium * 1.2) ex += 3; else exT.push('high sodium');
+  parts.push({ k: 'extra', l: 'Fiber, sugar, sodium', max: 10, pts: ex, t: exT.length ? exT.join(', ') : 'All good' });
+  const score = parts.reduce((a, p) => a + p.pts, 0);
+  const grade = score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : 'D';
+  const verdict = { A: 'Great for your goal', B: 'Good meal', C: 'OK, could be better', D: 'Not a great fit today' }[grade];
+  const top = (nk) => per.slice().sort((a, b) => b.t[nk] - a.t[nk])[0];
+  const tips = [];
+  if (pr < 0.8 && tg.protein) {
+    const need = r0(tg.protein - t.protein);
+    tips.push(`Add about ${need} g protein, for example ${r0(need / 0.31)} g of chicken breast or ${r0(need / 0.102)} g of plain Greek yogurt.`);
+  }
+  if (cr > 1.15) { const b = top('cal'); tips.push(`About ${r0(t.cal - tg.cal)} calories over a meal-sized portion. ${b ? `The biggest is ${b.e.name} (${r0(b.t.cal)} cal). A smaller portion would help most.` : ''}`); }
+  if (fr > 1.15) { const b = top('fat'); if (b) tips.push(`Fat is high. Most of it is from ${b.e.name} (${r0(b.t.fat)} g). Try a leaner choice or less oil, butter or cheese.`); }
+  if (ar > 1.2) { const b = top('carbs'); if (b) tips.push(`Carbs are high. Most are from ${b.e.name} (${r0(b.t.carbs)} g). Swap half for vegetables.`); }
+  if (exT.includes('low fiber')) tips.push('Add vegetables, fruit or beans for fiber. It keeps you full longer.');
+  if (exT.includes('high sodium')) { const b = top('sodium'); if (b) tips.push(`Sodium is high, mostly from ${b.e.name} (${r0(b.t.sodium)} mg).`); }
+  if (cr < 0.5 && meal !== 'Snacks') tips.push('This meal is small. That is fine for weight loss, but make sure protein still adds up over the day.');
+  if (!tips.length) tips.push('Nice balance. High protein and the right size keeps muscle while you lose fat. 💪');
+  return { score, grade, verdict, parts, tips, t, tg, share };
+}
+function rateBadge(k, meal) {
+  const r = rateMeal(k, meal); if (!r) return '';
+  const c = r.grade === 'A' ? 'var(--accent)' : r.grade === 'B' ? 'var(--blue)' : r.grade === 'C' ? 'var(--warn)' : 'var(--bad)';
+  return `<button class="pill" data-act="rateMeal" data-meal="${meal}" style="min-height:28px;padding:2px 8px;border:1px solid ${c};color:${c}" aria-label="Rate my ${meal.toLowerCase()}">${r.grade} ${r.score}</button>`;
+}
+function openRateMeal(meal) {
+  const r = rateMeal(UI.date, meal);
+  if (!r) { toast('Add some food to ' + meal + ' first'); return; }
+  openSheet(`<div class="sheethead"><h2 style="margin:0">⭐ Rate my ${meal.toLowerCase()}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="card"><div class="row between"><h2 style="margin:0">${r.grade} · ${r.verdict}</h2><div class="bigcal">${r.score}<span class="muted small">/100</span></div></div>
+    <div class="muted small">Goal: lose weight and keep muscle. ${meal} gets about ${r0(r.share * 100)}% of your day.</div>
+    ${r.parts.map(p => `<div style="margin-top:8px"><div class="row between small"><span>${p.l}</span><span class="muted">${p.pts}/${p.max}</span></div><div class="bar"><i style="width:${p.pts / p.max * 100}%"></i></div><div class="muted small">${esc(p.t)}</div></div>`).join('')}</div>
+    <div class="card"><h3>How to make it better</h3>${r.tips.map(t => `<div class="small" style="margin-top:6px">• ${esc(t)}</div>`).join('')}</div>`);
+}
+
+/* =========================================================
    VITAMINS & SUPPLEMENTS
    ========================================================= */
 const SUPP_TIMES = ['Wake-up', 'Morning', 'Midday', 'Evening', 'Bedtime'];
@@ -1371,7 +1436,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-05 what-to-eat';
+const APP_VERSION = '2026-12-06 rate-my-meal';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1860,6 +1925,7 @@ const actions = {
     for (const it of window.__suggPlan.items) S.foods[k].push(suggToEntry(it));
     save(); closeSheet(); render(); toast('Added ' + window.__suggPlan.items.length + ' foods to ' + guessMeal());
   },
+  rateMeal: (el) => openRateMeal(el.dataset.meal),
   nutBreak: (el) => openSheet(nutBreakdown(el.dataset.k)),
   nutEdit: (el) => { const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id); if (e) openConfirm(e, e.id); },
   waterSet: () => { const k = UI.date; const v = prompt('Total water today (oz)', r0(num(S.water[k]))); if (v == null || v.trim() === '' || !(num(v) >= 0)) return; S.water[k] = num(v); if (!S.water[k]) delete S.water[k]; save(); render(); },
@@ -2249,7 +2315,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal };
 </script>
 </body>
 </html>

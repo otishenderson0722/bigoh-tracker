@@ -424,6 +424,23 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Add all logs the foods and stays under sodium and sugar limits', sgAfter.n >= 4 && sgAfter.t.sodium <= 2300 && sgAfter.t.sugar <= 50.5 && sgAfter.t.protein > 170, sgAfter);
   await page.evaluate(() => { const B = window.__bigoh; B.S.foods[B.UI.date] = []; B.render(); });
 
+  // 18f. Rate my meal
+  const rm = await page.evaluate(() => { const B = window.__bigoh, k = '2001-04-01';
+    const f = (id, name, meal, per, amount) => ({ id, name, meal, bases: [{ label: 'g', per }], baseIdx: 0, amount });
+    const chicken = { cal: 1.65, protein: 0.31, carbs: 0, fat: 0.036, fiber: 0, sugar: 0, sodium: 0.74 };
+    const broc = { cal: 0.35, protein: 0.024, carbs: 0.072, fat: 0.004, fiber: 0.033, sugar: 0.014, sodium: 0.41 };
+    const pizza = { cal: 2.66, protein: 0.11, carbs: 0.33, fat: 0.10, fiber: 0.023, sugar: 0.036, sodium: 5.98 };
+    B.S.foods[k] = [f('a', 'Chicken', 'Dinner', chicken, 200), f('b', 'Broccoli', 'Dinner', broc, 250), f('c', 'Rice', 'Dinner', { cal: 1.23, protein: 0.027, carbs: 0.256, fat: 0.01, fiber: 0.016, sugar: 0, sodium: 0.04 }, 150),
+      f('d', 'Pizza', 'Lunch', pizza, 450)];
+    const good = B.rateMeal(k, 'Dinner'), bad = B.rateMeal(k, 'Lunch'); B.S.foods[k] = []; return { good, bad }; });
+  check('A lean, high-protein dinner rates well (A or B)', /A|B/.test(rm.good.grade), rm.good.score + ' ' + rm.good.grade);
+  check('A big pizza lunch rates low and names the pizza in a tip', rm.bad.score < 60 && rm.bad.tips.some(t => /Pizza/.test(t)), rm.bad);
+  await page.evaluate(() => { const B = window.__bigoh; B.S.foods[B.UI.date] = [{ id: 'r1', name: 'Chicken', meal: 'Dinner', bases: [{ label: 'g', per: { cal: 1.65, protein: 0.31, carbs: 0, fat: 0.036, fiber: 0, sugar: 0, sodium: 0.74 } }], baseIdx: 0, amount: 200 }]; B.UI.tab = 'food'; B.render(); });
+  await page.click('[data-act=rateMeal][data-meal=Dinner]');
+  check('Tapping the grade on a meal opens its rating with tips', await page.isVisible('#sheet >> text=How to make it better'));
+  await page.click('[data-act=closeSheet]');
+  await page.evaluate(() => { const B = window.__bigoh; B.S.foods[B.UI.date] = []; B.render(); });
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));
