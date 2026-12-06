@@ -52,6 +52,7 @@
   .datebar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
   .datebar .d { font-weight: 600; font-size: 17px; text-align: center; }
   .bar { height: 8px; background: var(--card2); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+  .hidden { display: none !important; }
   .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
   .bar > i.over { background: var(--bad); }
   .bar > i.under { background: var(--blue); }
@@ -155,6 +156,7 @@ function defaultState() {
     workouts: {},    // 'YYYY-MM-DD' -> { day, name, exercises: [{name, sets:[{w, r}]}] }
     body: {},        // 'YYYY-MM-DD' -> { weight, hrv, rhr }
     supps: [],       // vitamins/supplements: [{id, name, dose, time, off}]
+    places: [],      // where you run: [{name, ft}] (altitude in feet)
     suppLog: {},     // 'YYYY-MM-DD' -> { suppId: true }
     quick: {},       // quick sets outside a workout: 'YYYY-MM-DD' -> [{id, name, w, r}]
     runs: {},        // runs & cardio: 'YYYY-MM-DD' -> [{id, type, dist, sec, avgHr, maxHr, kcal, ...}]
@@ -233,7 +235,7 @@ function migrate(s) {
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
   for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick', 'runs']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
-  for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps']) if (!Array.isArray(s[k])) s[k] = [];
+  for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps', 'places']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
   if ((s.tplV || 0) < 2) { // add the worksheet workouts (v2 = exactly as on the sheet); keeps your own
     for (const t of WORKOUT_TEMPLATES) {
@@ -883,6 +885,9 @@ function parseDur(t) { // "32:15" or "1:05:30" or "45" (minutes) -> seconds
 }
 function fmtDur(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); }
 function runPace(r) { return num(r.dist) > 0 && r.sec > 0 ? r.sec / num(r.dist) : 0; } // seconds per mi/km
+/* Altitude: thinner air slows you about 2% per 1,000 ft above 3,000 ft (about 6% at 6,000 ft). */
+function altAdj(ft) { return 1 + Math.max(0, num(ft) - 3000) / 1000 * 0.02; }
+function runPaceAdj(r) { return runPace(r) / altAdj(r.ft); } // pace as if run near sea level
 function paceText(r) { const p = runPace(r); if (!p) return ''; return r.type === 'Bike' ? r1(num(r.dist) / (r.sec / 3600)) + ' ' + distUnit() + '/h' : fmtDur(p) + ' /' + distUnit(); }
 function allRuns() { return Object.keys(S.runs).sort().reverse().flatMap(d => S.runs[d].map(r => Object.assign({ d }, r))); }
 function runBests() {
@@ -893,7 +898,7 @@ function runBests() {
   return { fastest, longest };
 }
 function runLine(r) {
-  const bits = [num(r.dist) ? r1(num(r.dist)) + ' ' + distUnit() : '', r.sec ? fmtDur(r.sec) : '', paceText(r), r.avgHr ? '❤️ ' + r.avgHr + ' avg' : '', r.kcal ? r.kcal + ' cal' : ''].filter(Boolean);
+  const bits = [num(r.dist) ? r1(num(r.dist)) + ' ' + distUnit() : '', r.sec ? fmtDur(r.sec) : '', paceText(r), r.avgHr ? '❤️ ' + r.avgHr + ' avg' : '', r.kcal ? r.kcal + ' cal' : '', r.place || num(r.ft) ? '⛰ ' + [r.place, num(r.ft) ? num(r.ft).toLocaleString() + ' ft' : ''].filter(Boolean).join(' ') : ''].filter(Boolean);
   return bits.join(' · ');
 }
 function runsCard(k) {
@@ -911,6 +916,15 @@ function openRunForm(r) {
   openSheet(`<div class="sheethead"><h2 style="margin:0">${isNew ? 'Log a run' : 'Edit run'}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
     <div class="muted small">Open the activity in the Garmin Connect app and copy the numbers. Only distance and time are needed. The rest is optional.</div>
     <label>Type</label><select id="rnType">${RUN_TYPES.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <label>Where did you run?</label><select id="rnPlace">
+      <option value="">Not set (counts as sea level)</option>
+      ${(S.places || []).map((p, i) => `<option value="${i}" ${(isNew ? S.settings.lastPlace === p.name : r.place === p.name) ? 'selected' : ''}>${esc(p.name)} (${num(p.ft).toLocaleString()} ft)</option>`).join('')}
+      <option value="new">＋ Add a new place…</option></select>
+    <div class="grid2 hidden" id="rnNewPlace">
+      <div><label>Place name</label><input id="rnPlName" type="text" placeholder="e.g. Home"></div>
+      <div><label>Altitude (feet)</label><input id="rnPlFt" type="number" inputmode="numeric" placeholder="e.g. 1250"></div>
+    </div>
+    <div class="muted small" id="rnAltNote" style="margin-top:4px"></div>
     <div class="grid2">
       ${f('rnDist', 'Distance (' + distUnit() + ')', r.dist, 'e.g. 3.1')}
       ${f('rnTime', 'Time (h:mm:ss or mm:ss)', r.sec ? fmtDur(r.sec) : '', 'e.g. 32:15', 'text')}
@@ -932,8 +946,22 @@ function openRunForm(r) {
     <label>Notes</label><textarea id="rnNotes" style="min-height:60px" placeholder="How did it feel? Weather, shoes, route…">${esc(r.notes || '')}</textarea>
     <div class="spacer"></div><button class="primary big" data-act="runSave" data-id="${isNew ? '' : r.id}">${isNew ? 'Save run' : 'Save changes'}</button>
     ${isNew ? '' : `<div class="spacer"></div><button class="danger big" data-act="runDel" data-id="${r.id}">Delete this run</button>`}`);
-  const upd = () => { const t = { type: $('#rnType').value, dist: num($('#rnDist').value), sec: parseDur($('#rnTime').value) }; $('#rnPace').textContent = paceText(t) ? 'Pace: ' + paceText(t) : ''; };
-  ['rnDist', 'rnTime', 'rnType'].forEach(id => $('#' + id).addEventListener('input', upd)); upd();
+  const upd = () => {
+    const t = { type: $('#rnType').value, dist: num($('#rnDist').value), sec: parseDur($('#rnTime').value), ft: runPlaceFt() };
+    let txt = paceText(t) ? 'Pace: ' + paceText(t) : '';
+    if (txt && altAdj(t.ft) > 1 && t.type !== 'Bike') txt += ` (about ${fmtDur(runPaceAdj(t))} /${distUnit()} at sea level)`;
+    $('#rnPace').textContent = txt;
+    $('#rnNewPlace').classList.toggle('hidden', $('#rnPlace').value !== 'new');
+    const ft = t.ft; $('#rnAltNote').textContent = ft > 3000 ? `⛰ At ${ft.toLocaleString()} ft the air is thinner, so your rating gives you about ${r0((altAdj(ft) - 1) * 100)}% credit on pace.` : ft ? 'Low altitude: no adjustment needed.' : '';
+  };
+  if (!isNew && r.place && !(S.places || []).some(p => p.name === r.place)) { $('#rnPlace').value = 'new'; $('#rnPlName').value = r.place; $('#rnPlFt').value = r.ft || ''; }
+  ['rnDist', 'rnTime', 'rnType', 'rnPlace', 'rnPlFt'].forEach(id => $('#' + id).addEventListener('input', upd));
+  $('#rnPlace').addEventListener('change', upd); upd();
+}
+function runPlaceFt() {
+  const v = $('#rnPlace').value;
+  if (v === 'new') return num($('#rnPlFt').value);
+  return v === '' ? 0 : num((S.places[+v] || {}).ft);
 }
 function openRunHistory() {
   const all = allRuns(), b = runBests();
@@ -952,12 +980,13 @@ function rateRun(d, r) {
   const sameType = (x) => (/run/i.test(r.type) ? /run/i.test(x.type) : x.type === r.type);
   const prev = allRuns().filter(x => x.d < d && sameType(x) && num(x.dist) > 0 && x.sec > 0).slice(0, 5);
   const parts = [], tips = [], clamp = (v) => Math.max(0, Math.min(1, v));
-  const pace = runPace(r);
-  // Pace (25)
+  const pace = runPaceAdj(r), adj = altAdj(r.ft) > 1 || prev.some(x => altAdj(x.ft) > 1);
+  const seaTxt = (p) => fmtDur(p) + ' /' + distUnit();
+  // Pace (25), adjusted for altitude so high and low runs compare fairly
   if (prev.length && pace) {
-    const avgP = prev.reduce((a, x) => a + runPace(x), 0) / prev.length;
+    const avgP = prev.reduce((a, x) => a + runPaceAdj(x), 0) / prev.length;
     const slower = (pace - avgP) / avgP; // + = slower
-    parts.push({ l: 'Pace vs your last runs', max: 25, pts: Math.round(25 * clamp(1 - Math.max(0, slower) / 0.12)), t: `${paceText(r)} vs ${fmtDur(avgP)} /${distUnit()} average` });
+    parts.push({ l: 'Pace vs your last runs', max: 25, pts: Math.round(25 * clamp(1 - Math.max(0, slower) / 0.12)), t: adj ? `${paceText(r)}${altAdj(r.ft) > 1 ? ' at ' + num(r.ft).toLocaleString() + ' ft = ' + seaTxt(pace) + ' at sea level' : ''} vs ${seaTxt(avgP)} average (all adjusted for altitude)` : `${paceText(r)} vs ${fmtDur(avgP)} /${distUnit()} average` });
     if (slower > 0.05) tips.push('Slower than usual. That is fine on an easy day. Keep at least one run a week a bit faster.');
     if (slower < -0.03) tips.push('Faster than your recent runs. Nice! 🏃');
   } else parts.push({ l: 'Pace vs your last runs', max: 25, pts: 18, t: pace ? `${paceText(r)} (first one, now your baseline)` : 'Add distance and time' });
@@ -970,9 +999,10 @@ function rateRun(d, r) {
   const maxSeen = Math.max(0, ...allRuns().map(x => num(x.maxHr))) || 185;
   if (num(r.avgHr)) {
     const pct = num(r.avgHr) / maxSeen;
-    const pts = pct >= 0.65 && pct <= 0.88 ? 20 : pct > 0.88 ? 14 : pct >= 0.55 ? 12 : 8;
+    const hi = num(r.ft) > 4000 ? 0.92 : 0.88; // heart works harder up high
+    const pts = pct >= 0.65 && pct <= hi ? 20 : pct > hi ? 14 : pct >= 0.55 ? 12 : 8;
     parts.push({ l: 'Heart-rate effort', max: 20, pts, t: `Average ${r.avgHr} bpm, about ${r0(pct * 100)}% of your highest (${maxSeen})` });
-    if (pct > 0.88) tips.push('Very hard effort. Mix in easy runs where you could still talk in full sentences.');
+    if (pct > hi) tips.push('Very hard effort. Mix in easy runs where you could still talk in full sentences.');
     if (pct < 0.6) tips.push('Very easy effort. Good for recovery. Push a little more on your next run.');
   } else parts.push({ l: 'Heart-rate effort', max: 20, pts: 10, t: 'Add average heart rate from Garmin' });
   // Form (20): cadence, vertical oscillation, ground contact
@@ -1673,7 +1703,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-06 runs-3';
+const APP_VERSION = '2026-12-06 runs-altitude';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -2361,6 +2391,16 @@ const actions = {
   runSave: (el) => {
     const v = (id) => { const x = $('#' + id).value.trim(); return x === '' ? null : num(x); };
     const r = { type: $('#rnType').value, dist: v('rnDist'), sec: parseDur($('#rnTime').value), avgHr: v('rnAvgHr'), maxHr: v('rnMaxHr'), kcal: v('rnKcal'), teA: v('rnTeA'), teAn: v('rnTeAn'), vo2: v('rnVo2'), cad: v('rnCad'), elev: v('rnElev'), stride: v('rnStride'), osc: v('rnOsc'), gct: v('rnGct'), vr: v('rnVr'), floors: v('rnFloors'), rec: v('rnRec'), notes: $('#rnNotes').value.trim() };
+    const pv = $('#rnPlace').value;
+    if (pv === 'new') {
+      const name = $('#rnPlName').value.trim(), ft = num($('#rnPlFt').value);
+      if (!name) { toast('Give the new place a name, or pick "Not set"'); return; }
+      const ex = S.places.find(p => p.name.toLowerCase() === name.toLowerCase());
+      if (ex) ex.ft = ft; else S.places.push({ name, ft });
+      r.place = name; r.ft = ft;
+    } else if (pv === '') { r.place = ''; r.ft = 0; }
+    else { const p = S.places[+pv]; r.place = p.name; r.ft = num(p.ft); }
+    S.settings.lastPlace = r.place;
     if (!r.dist && !r.sec) { toast('Type at least the distance or the time'); return; }
     const k = UI.date; S.runs[k] = S.runs[k] || [];
     const old = el.dataset.id && S.runs[k].find(x => x.id === el.dataset.id);

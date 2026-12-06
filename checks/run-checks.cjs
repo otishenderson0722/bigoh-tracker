@@ -511,7 +511,27 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('A faster, longer run with good form rates A or B', /A|B/.test(rn.x.grade), rn.x);
   await page.click('[data-act=closeSheet]');
   check('Run shows on the Workout tab with its grade', await page.isVisible('#runsCard [data-act=runRate]'));
-  await page.evaluate(() => { const B = window.__bigoh; B.S.runs = {}; B.render(); });
+  // 18j. Altitude: places are saved on the phone, picked per run, and the rating adjusts pace
+  check('No place is picked by default', rn.r.place === '' && rn.r.ft === 0, rn.r);
+  await page.evaluate(() => { const B = window.__bigoh; B.S.places = []; B.S.settings.lastPlace = ''; });
+  await page.click('[data-act=runNew]');
+  await page.selectOption('#rnPlace', 'new');
+  check('"Add a new place" shows name and altitude boxes', await page.isVisible('#rnPlName'));
+  await page.fill('#rnPlName', 'Up high'); await page.fill('#rnPlFt', '6000'); await page.dispatchEvent('#rnPlFt', 'input');
+  await page.fill('#rnDist', '3'); await page.fill('#rnTime', '31:48'); await page.dispatchEvent('#rnTime', 'input');
+  check('Form shows the sea-level pace up high', /sea level/.test(await page.textContent('#rnPace')) && /6%/.test(await page.textContent('#rnAltNote')), await page.textContent('#rnPace'));
+  await page.click('[data-act=runSave]');
+  const alt = await page.evaluate(() => { const B = window.__bigoh; const L = B.S.runs[B.UI.date]; const r = L[L.length - 1]; return { r, places: B.S.places, last: B.S.settings.lastPlace, x: B.rateRun(B.UI.date, r) }; });
+  check('New place is saved on the phone and the run keeps it', alt.places.length === 1 && alt.places[0].ft === 6000 && alt.r.place === 'Up high' && alt.r.ft === 6000 && alt.last === 'Up high', alt);
+  const pacePart = alt.x.parts.find(q => /Pace/.test(q.l));
+  check('Pace 6% slower at 6,000 ft is not marked down', pacePart.pts >= 24 && /sea level/.test(pacePart.t), pacePart);
+  const lowR = await page.evaluate(() => { const B = window.__bigoh; const r = { type: 'Run', dist: 3, sec: 1908, place: 'Low', ft: 1250 }; return B.rateRun(B.UI.date, r).parts.find(q => /Pace/.test(q.l)); });
+  check('The same time at low altitude is marked down', lowR.pts < pacePart.pts, lowR);
+  await page.click('[data-act=closeSheet]');
+  await page.click('[data-act=runNew]');
+  check('Next run starts on the last place used', (await page.$eval('#rnPlace', e => e.options[e.selectedIndex].text)).startsWith('Up high'));
+  await page.click('[data-act=closeSheet]');
+  await page.evaluate(() => { const B = window.__bigoh; B.S.runs = {}; B.S.places = []; B.S.settings.lastPlace = ''; B.render(); });
 
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
