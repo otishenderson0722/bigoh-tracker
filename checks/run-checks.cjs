@@ -84,7 +84,8 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
 
   // 6. Workout
   await page.click('#tabs >> text=Workout');
-  await page.click('text=Day 1: Chest & Triceps');
+  check('Workout tab lists the worksheet workouts', await page.isVisible('[data-act=startWorkout] >> text=Shoulders, Biceps & Triceps') && await page.isVisible('[data-act=startWorkout] >> text=Chest & Back'));
+  await page.click('[data-act=startWorkout][data-i="0"]');
   await page.fill('[data-set=w][data-ei="0"][data-si="0"]', '135');
   await page.fill('[data-set=r][data-ei="0"][data-si="0"]', '10');
   await page.fill('[data-set=w][data-ei="0"][data-si="1"]', '135');
@@ -93,8 +94,16 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Workout counts sets and volume (135×10 + 135×8 = 2430)', stats.includes('2 sets') && stats.includes('2,430'), stats);
   // next day: suggestion + "last time"
   await page.click('[data-act=day][data-n="1"]');
-  const nextBtn = await page.textContent('[data-act=startWorkout].primary');
-  check('Next day suggests Day 2 in the rotation', nextBtn.includes('Day 2'), nextBtn);
+  check('Each workout shows when it was last done', (await page.textContent('[data-act=startWorkout][data-i="0"]')).includes('last done'));
+  // build my own: shoulders + biceps + triceps
+  await page.click('[data-act=buildOwn]');
+  for (const g of ['Shoulders', 'Biceps', 'Triceps']) await page.click(`[data-act=ownToggle][data-g="${g}"]`);
+  await page.click('[data-act=ownPer][data-n="2"]');
+  check('Build my own lists 6 exercises for 3 muscles × 2', await page.isVisible('#sheet >> text=6 exercises'));
+  await page.click('[data-act=ownStart]');
+  const own = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date]);
+  check('Started a Shoulders, Biceps, Triceps workout', own && own.name === 'Shoulders, Biceps, Triceps' && own.exercises.length === 6, own && own.name);
+  await page.click('[data-act=deleteWorkout]');
   await page.click('[data-act=startWorkout][data-i="0"]');
   check('Shows last time for Bench press', await page.isVisible('text=135×10, 135×8'));
   // move buttons right on the exercise
@@ -331,6 +340,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
 
   // 18. Exercise library
   await page.click('#tabs >> text=More');
+  await page.click('details:has([data-act=splitLib][data-i="0"]) summary');
   await page.click('[data-act=splitLib][data-i="0"]');
   await page.waitForSelector('#libList .item');
   await page.fill('#libQ', 'bench');
@@ -340,7 +350,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('#libList .item .name:text-is("Dumbbell Bench Press")');
   check('Exercise page shows how-to steps', await page.isVisible('text=How to do it'));
   await page.click('[data-act=libAddSplit]');
-  check('Exercise added to Day 1 of the split', (await page.evaluate(() => window.__bigoh.S.split[0].exercises.includes('Dumbbell Bench Press'))));
+  check('Exercise added to the first workout', (await page.evaluate(() => window.__bigoh.S.split[0].exercises.includes('Dumbbell Bench Press'))));
   await page.click('[data-act=closeSheet]');
   await page.click('#tabs >> text=Workout');
   await page.click('[data-act=addExercise]');
