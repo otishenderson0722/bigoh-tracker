@@ -497,6 +497,22 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Swapping push-ups (always) changes both rounds and is remembered', sw.a === 'TRX Chest Press' && sw.b === 'TRX Chest Press' && sw.m === 'TRX Chest Press', sw);
   await page.evaluate(() => { const B = window.__bigoh; B.S.swaps = {}; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.render(); });
 
+  // 18i. Runs & cardio with Garmin numbers, and Rate my run
+  await page.evaluate(() => { const B = window.__bigoh; B.S.runs = { '2001-06-01': [{ id: 'p1', type: 'Run', dist: 3, sec: 1800, avgHr: 150, maxHr: 175 }] }; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.UI.tab = 'workout'; B.render(); });
+  check('Workout tab has Runs & cardio', await page.isVisible('#runsCard >> text=Log a run'));
+  await page.click('[data-act=runNew]');
+  await page.fill('#rnDist', '3.1'); await page.fill('#rnTime', '29:27'); await page.dispatchEvent('#rnTime', 'input');
+  check('Pace is worked out as you type (9:30 /mi)', (await page.textContent('#rnPace')).includes('9:30'), await page.textContent('#rnPace'));
+  await page.fill('#rnAvgHr', '148'); await page.fill('#rnMaxHr', '171'); await page.fill('#rnCad', '162'); await page.fill('#rnOsc', '9.2'); await page.fill('#rnFloors', '4'); await page.fill('#rnKcal', '410');
+  await page.click('[data-act=runSave]');
+  check('Saving a run shows Rate my run', await page.isVisible('#sheet >> text=Rate my run') && /\/100/.test(await page.textContent('#sheet')));
+  const rn = await page.evaluate(() => { const B = window.__bigoh; const r = B.S.runs[B.UI.date][0]; return { r, x: B.rateRun(B.UI.date, r) }; });
+  check('Run keeps the Garmin numbers (cadence, bounce, floors)', rn.r.cad === 162 && rn.r.osc === 9.2 && rn.r.floors === 4 && rn.r.sec === 1767, rn.r);
+  check('A faster, longer run with good form rates A or B', /A|B/.test(rn.x.grade), rn.x);
+  await page.click('[data-act=closeSheet]');
+  check('Run shows on the Workout tab with its grade', await page.isVisible('#runsCard [data-act=runRate]'));
+  await page.evaluate(() => { const B = window.__bigoh; B.S.runs = {}; B.render(); });
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));

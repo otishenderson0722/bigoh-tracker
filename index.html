@@ -157,6 +157,7 @@ function defaultState() {
     supps: [],       // vitamins/supplements: [{id, name, dose, time, off}]
     suppLog: {},     // 'YYYY-MM-DD' -> { suppId: true }
     quick: {},       // quick sets outside a workout: 'YYYY-MM-DD' -> [{id, name, w, r}]
+    runs: {},        // runs & cardio: 'YYYY-MM-DD' -> [{id, type, dist, sec, avgHr, maxHr, kcal, ...}]
   };
 }
 
@@ -231,7 +232,7 @@ function migrate(s) {
   s = Object.assign(d, s || {});
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
-  for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+  for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick', 'runs']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
   for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
   if ((s.tplV || 0) < 2) { // add the worksheet workouts (v2 = exactly as on the sheet); keeps your own
@@ -870,10 +871,144 @@ function openBuildOwn() {
       <div class="spacer"></div><button class="big" data-act="ownSave">💾 Save it to my workouts list</button>` : ''}`);
 }
 
+/* =========================================================
+   RUNS & CARDIO: numbers from the Garmin watch, typed in after the run.
+   ========================================================= */
+const RUN_TYPES = ['Run', 'Treadmill run', 'Walk', 'Hike', 'Bike', 'Other cardio'];
+const distUnit = () => S.settings.units === 'kg' ? 'km' : 'mi';
+function parseDur(t) { // "32:15" or "1:05:30" or "45" (minutes) -> seconds
+  t = String(t || '').trim(); if (!t) return 0;
+  const p = t.split(':').map(Number); if (p.some(x => !isFinite(x))) return 0;
+  return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : p[0] * 60;
+}
+function fmtDur(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); }
+function runPace(r) { return num(r.dist) > 0 && r.sec > 0 ? r.sec / num(r.dist) : 0; } // seconds per mi/km
+function paceText(r) { const p = runPace(r); if (!p) return ''; return r.type === 'Bike' ? r1(num(r.dist) / (r.sec / 3600)) + ' ' + distUnit() + '/h' : fmtDur(p) + ' /' + distUnit(); }
+function allRuns() { return Object.keys(S.runs).sort().reverse().flatMap(d => S.runs[d].map(r => Object.assign({ d }, r))); }
+function runBests() {
+  const runs = allRuns().filter(r => /run/i.test(r.type) && num(r.dist) > 0 && r.sec > 0);
+  if (!runs.length) return null;
+  const fastest = runs.filter(r => num(r.dist) >= 1).sort((a, b) => runPace(a) - runPace(b))[0];
+  const longest = runs.slice().sort((a, b) => num(b.dist) - num(a.dist))[0];
+  return { fastest, longest };
+}
+function runLine(r) {
+  const bits = [num(r.dist) ? r1(num(r.dist)) + ' ' + distUnit() : '', r.sec ? fmtDur(r.sec) : '', paceText(r), r.avgHr ? '❤️ ' + r.avgHr + ' avg' : '', r.kcal ? r.kcal + ' cal' : ''].filter(Boolean);
+  return bits.join(' · ');
+}
+function runsCard(k) {
+  const list = S.runs[k] || [];
+  let h = `<div class="card" id="runsCard"><div class="row between"><h2 style="margin:0">🏃 Runs & cardio</h2><button class="ghost" data-act="runNew">＋ Log a run</button></div>`;
+  if (!list.length) h += `<div class="muted small">Type in the numbers from your Garmin watch after a run, walk or ride.</div>`;
+  h += list.map(r => `<div class="item" data-act="runEdit" data-id="${r.id}"><div class="grow"><div class="name">${esc(r.type)}</div><div class="muted small">${esc(runLine(r))}</div></div>${runBadge(k, r)}</div>`).join('');
+  const all = allRuns();
+  if (all.length) h += `<div class="spacer"></div><button class="ghost" data-act="runHistory">📈 Run history and personal bests (${all.length})</button>`;
+  return h + '</div>';
+}
+function openRunForm(r) {
+  const isNew = !r; r = r || { type: 'Run' };
+  const f = (id, label, val, ph, mode) => `<div><label>${label}</label><input id="${id}" ${mode === 'text' ? 'type="text" inputmode="numeric"' : 'type="number" inputmode="decimal" step="any"'} value="${esc(val ?? '')}" placeholder="${esc(ph || '')}"></div>`;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${isNew ? 'Log a run' : 'Edit run'}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="muted small">Open the activity in the Garmin Connect app and copy the numbers. Only distance and time are needed. The rest is optional.</div>
+    <label>Type</label><select id="rnType">${RUN_TYPES.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <div class="grid2">
+      ${f('rnDist', 'Distance (' + distUnit() + ')', r.dist, 'e.g. 3.1')}
+      ${f('rnTime', 'Time (h:mm:ss or mm:ss)', r.sec ? fmtDur(r.sec) : '', 'e.g. 32:15', 'text')}
+    </div>
+    <div class="muted small" id="rnPace" style="margin-top:4px"></div>
+    <h3 style="margin-top:12px">Heart & effort</h3>
+    <div class="grid2">
+      ${f('rnAvgHr', 'Avg heart rate', r.avgHr, 'bpm')}${f('rnMaxHr', 'Max heart rate', r.maxHr, 'bpm')}
+      ${f('rnKcal', 'Calories', r.kcal, 'kcal')}${f('rnTeA', 'Aerobic training effect', r.teA, '0.0–5.0')}
+      ${f('rnTeAn', 'Anaerobic training effect', r.teAn, '0.0–5.0')}${f('rnVo2', 'VO2 max', r.vo2, 'e.g. 38')}
+    </div>
+    <h3 style="margin-top:12px">Form & course</h3>
+    <div class="grid2">
+      ${f('rnCad', 'Avg cadence', r.cad, 'steps/min')}${f('rnElev', 'Elevation gain (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.elev, '')}
+      ${f('rnStride', 'Avg stride length (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.stride, '')}${f('rnOsc', 'Vertical oscillation (cm)', r.osc, 'e.g. 9.5')}
+      ${f('rnGct', 'Ground contact time (ms)', r.gct, 'e.g. 260')}${f('rnFloors', 'Floors climbed', r.floors, '')}
+      ${f('rnRec', 'Recovery time (hours)', r.rec, '')}
+    </div>
+    <label>Notes</label><textarea id="rnNotes" style="min-height:60px" placeholder="How did it feel? Weather, shoes, route…">${esc(r.notes || '')}</textarea>
+    <div class="spacer"></div><button class="primary big" data-act="runSave" data-id="${isNew ? '' : r.id}">${isNew ? 'Save run' : 'Save changes'}</button>
+    ${isNew ? '' : `<div class="spacer"></div><button class="danger big" data-act="runDel" data-id="${r.id}">Delete this run</button>`}`);
+  const upd = () => { const t = { type: $('#rnType').value, dist: num($('#rnDist').value), sec: parseDur($('#rnTime').value) }; $('#rnPace').textContent = paceText(t) ? 'Pace: ' + paceText(t) : ''; };
+  ['rnDist', 'rnTime', 'rnType'].forEach(id => $('#' + id).addEventListener('input', upd)); upd();
+}
+function openRunHistory() {
+  const all = allRuns(), b = runBests();
+  const wk = (d) => weekStart(d);
+  const weeks = {}; for (const r of all) { const w = wk(r.d); (weeks[w] = weeks[w] || { n: 0, dist: 0, sec: 0 }); weeks[w].n++; weeks[w].dist += num(r.dist); weeks[w].sec += r.sec || 0; }
+  openSheet(`<div class="sheethead"><h2 style="margin:0">📈 Runs & cardio</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    ${b ? `<div class="card"><h3>🏆 Personal bests (runs)</h3>
+      ${b.fastest ? `<div class="small" style="margin-top:6px">Fastest pace (1+ ${distUnit()}): <b>${esc(paceText(b.fastest))}</b> on ${esc(niceDate(b.fastest.d, { month: 'short', day: 'numeric' }))}</div>` : ''}
+      <div class="small" style="margin-top:4px">Longest: <b>${r1(num(b.longest.dist))} ${distUnit()}</b> on ${esc(niceDate(b.longest.d, { month: 'short', day: 'numeric' }))}</div></div>` : ''}
+    <div class="card"><h3>By week</h3>${Object.keys(weeks).sort().reverse().slice(0, 8).map(w => `<div class="row between small" style="margin-top:4px"><span>Week of ${esc(niceDate(w, { month: 'short', day: 'numeric' }))}</span><span>${weeks[w].n}× · ${r1(weeks[w].dist)} ${distUnit()} · ${fmtDur(weeks[w].sec)}</span></div>`).join('')}</div>
+    <div class="card"><h3>All</h3>${all.slice(0, 40).map(r => `<div class="item" data-act="runGo" data-k="${r.d}"><div class="grow"><div class="name">${esc(r.type)} <span class="muted small">${esc(niceDate(r.d, { month: 'short', day: 'numeric' }))}</span></div><div class="muted small">${esc(runLine(r))}${r.vo2 ? ' · VO2 ' + r.vo2 : ''}</div></div></div>`).join('')}</div>`);
+}
+
+/* Rate my run (0-100): pace and distance vs your recent runs, heart-rate effort, form, consistency */
+function rateRun(d, r) {
+  const sameType = (x) => (/run/i.test(r.type) ? /run/i.test(x.type) : x.type === r.type);
+  const prev = allRuns().filter(x => x.d < d && sameType(x) && num(x.dist) > 0 && x.sec > 0).slice(0, 5);
+  const parts = [], tips = [], clamp = (v) => Math.max(0, Math.min(1, v));
+  const pace = runPace(r);
+  // Pace (25)
+  if (prev.length && pace) {
+    const avgP = prev.reduce((a, x) => a + runPace(x), 0) / prev.length;
+    const slower = (pace - avgP) / avgP; // + = slower
+    parts.push({ l: 'Pace vs your last runs', max: 25, pts: Math.round(25 * clamp(1 - Math.max(0, slower) / 0.12)), t: `${paceText(r)} vs ${fmtDur(avgP)} /${distUnit()} average` });
+    if (slower > 0.05) tips.push('Slower than usual. That is fine on an easy day. Keep at least one run a week a bit faster.');
+    if (slower < -0.03) tips.push('Faster than your recent runs. Nice! 🏃');
+  } else parts.push({ l: 'Pace vs your last runs', max: 25, pts: 18, t: pace ? `${paceText(r)} (first one, now your baseline)` : 'Add distance and time' });
+  // Distance (20)
+  if (prev.length && num(r.dist)) {
+    const avgD = prev.reduce((a, x) => a + num(x.dist), 0) / prev.length;
+    parts.push({ l: 'Distance vs your last runs', max: 20, pts: Math.round(20 * clamp(num(r.dist) / avgD / 0.9)), t: `${r1(num(r.dist))} vs ${r1(avgD)} ${distUnit()} average` });
+  } else parts.push({ l: 'Distance vs your last runs', max: 20, pts: num(r.dist) ? 15 : 0, t: num(r.dist) ? `${r1(num(r.dist))} ${distUnit()} (baseline)` : 'No distance' });
+  // Heart-rate effort (20): % of your highest heart rate seen
+  const maxSeen = Math.max(0, ...allRuns().map(x => num(x.maxHr))) || 185;
+  if (num(r.avgHr)) {
+    const pct = num(r.avgHr) / maxSeen;
+    const pts = pct >= 0.65 && pct <= 0.88 ? 20 : pct > 0.88 ? 14 : pct >= 0.55 ? 12 : 8;
+    parts.push({ l: 'Heart-rate effort', max: 20, pts, t: `Average ${r.avgHr} bpm, about ${r0(pct * 100)}% of your highest (${maxSeen})` });
+    if (pct > 0.88) tips.push('Very hard effort. Mix in easy runs where you could still talk in full sentences.');
+    if (pct < 0.6) tips.push('Very easy effort. Good for recovery. Push a little more on your next run.');
+  } else parts.push({ l: 'Heart-rate effort', max: 20, pts: 10, t: 'Add average heart rate from Garmin' });
+  // Form (20): cadence, vertical oscillation, ground contact
+  let form = 0, ft = [];
+  if (num(r.cad)) { const c = num(r.cad); form += c >= 165 ? 10 : c >= 155 ? 7 : 4; ft.push(`cadence ${c}`); if (c < 155) tips.push(`Cadence ${c} is low. Shorter, quicker steps (about 160–170 per minute) are easier on your knees.`); } else form += 5;
+  if (num(r.osc)) { const o = num(r.osc); form += o <= 9 ? 6 : o <= 11 ? 4 : 2; ft.push(`bounce ${o} cm`); if (o > 11) tips.push('Lots of up-and-down bounce. Think "run quiet": land under your hips and push back, not up.'); } else form += 3;
+  if (num(r.gct)) { const g = num(r.gct); form += g <= 260 ? 4 : g <= 300 ? 3 : 1; ft.push(`ground contact ${g} ms`); } else form += 2;
+  parts.push({ l: 'Running form', max: 20, pts: Math.min(20, form), t: ft.length ? ft.join(', ') : 'Add cadence and vertical oscillation from Garmin' });
+  // Consistency (15): cardio sessions in the last 7 days
+  const from = addDays(d, -6);
+  const n7 = Object.keys(S.runs).filter(x => x >= from && x <= d).reduce((a, x) => a + S.runs[x].length, 0);
+  parts.push({ l: 'Consistency (last 7 days)', max: 15, pts: n7 >= 3 ? 15 : n7 === 2 ? 10 : 5, t: `${n7} cardio session${n7 === 1 ? '' : 's'}` });
+  if (n7 < 3) tips.push('Aim for 3 cardio sessions a week to burn more fat while you lift.');
+  const score = parts.reduce((a, p) => a + p.pts, 0);
+  const grade = score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : 'D';
+  if (!tips.length) tips.push('Solid run. Keep it up! 💪');
+  return { score, grade, parts, tips };
+}
+function runBadge(d, r) {
+  const x = rateRun(d, r), c = x.grade === 'A' ? 'var(--accent)' : x.grade === 'B' ? 'var(--blue)' : x.grade === 'C' ? 'var(--warn)' : 'var(--bad)';
+  return `<button class="pill" data-act="runRate" data-id="${r.id}" style="min-height:28px;padding:2px 8px;border:1px solid ${c};color:${c}">${x.grade} ${x.score}</button>`;
+}
+function openRunRate(r) {
+  const x = rateRun(UI.date, r);
+  openSheet(`<div class="sheethead"><h2 style="margin:0">⭐ Rate my run</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="card"><div class="row between"><h2 style="margin:0">${x.grade} · ${esc(r.type)}</h2><div class="bigcal">${x.score}<span class="muted small">/100</span></div></div>
+    <div class="muted small">${esc(runLine(r))}</div>
+    ${x.parts.map(p => `<div style="margin-top:8px"><div class="row between small"><span>${p.l}</span><span class="muted">${p.pts}/${p.max}</span></div><div class="bar"><i style="width:${p.pts / p.max * 100}%"></i></div><div class="muted small">${esc(p.t)}</div></div>`).join('')}</div>
+    <div class="card"><h3>Tips</h3>${x.tips.map(t => `<div class="small" style="margin-top:6px">• ${esc(t)}</div>`).join('')}</div>
+    <button class="big" data-act="runEdit" data-id="${r.id}">✏️ Edit this run</button>`);
+}
+
 function renderWorkout() {
   const k = UI.date;
   const w = S.workouts[k];
-  let h = dateBar() + quickCard(k);
+  let h = dateBar() + runsCard(k) + quickCard(k);
   if (!w) {
     const last = lastWorkoutBefore(k);
     h += `<div class="card"><h2>Pick a workout</h2><div class="muted small" style="margin-bottom:8px">Any order, any day.${last ? ' Last time: <b>' + esc(last.name) + '</b>.' : ''}</div>
@@ -1459,7 +1594,8 @@ function weekData(ws) {
   const hrv = avgOf(series('hrv', ws, days[6]).map(p => p.v));
   const rhr = avgOf(series('rhr', ws, days[6]).map(p => p.v));
   const steps = avgOf(series('steps', ws, days[6]).map(p => p.v));
-  return { days, logged, totals, avg, workouts, wAvg, hrv, rhr, steps };
+  const runs = days.flatMap(d => (S.runs[d] || []).map(r => Object.assign({ d }, r)));
+  return { days, logged, totals, avg, workouts, wAvg, hrv, rhr, steps, runs };
 }
 
 function renderWeek() {
@@ -1480,6 +1616,12 @@ function renderWeek() {
     tips.push(`${calOk >= W.logged.length * 0.7 ? '✅' : '⚠️'} Stayed at or under calories on <b>${calOk} of ${W.logged.length}</b> logged days.`);
   } else tips.push('No food logged this week yet.');
   tips.push(`${W.workouts.length >= 4 ? '✅' : '🏋️'} <b>${W.workouts.length}</b> workout${W.workouts.length === 1 ? '' : 's'} this week.`);
+  if (W.runs && W.runs.length) {
+    const dist = W.runs.reduce((a, r) => a + num(r.dist), 0), sec = W.runs.reduce((a, r) => a + (r.sec || 0), 0), kc = W.runs.reduce((a, r) => a + num(r.kcal), 0);
+    const rr = W.runs.filter(r => /run/i.test(r.type) && num(r.dist) > 0 && r.sec > 0);
+    const pace = rr.length ? rr.reduce((a, r) => a + r.sec, 0) / rr.reduce((a, r) => a + num(r.dist), 0) : 0;
+    tips.push(`🏃 <b>${W.runs.length}</b> run${W.runs.length === 1 ? '' : 's'} / cardio: ${r1(dist)} ${distUnit()} in ${fmtDur(sec)}${pace ? `, average run pace ${fmtDur(pace)} /${distUnit()}` : ''}${kc ? `, about ${r0(kc)} calories burned` : ''}.`);
+  }
   if (W.wAvg != null && P.wAvg != null) {
     const d = W.wAvg - P.wAvg, pct = d / P.wAvg * 100;
     let note = '';
@@ -1530,7 +1672,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-06 trx-swap';
+const APP_VERSION = '2026-12-06 runs-2';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -2210,6 +2352,27 @@ const actions = {
     save(); openRoutine(+el.dataset.i, false); toast('Pull-ups and chin-ups will use TRX rows');
   },
   pullUndo: (el) => { for (const n of Object.keys(S.swaps || {})) if (trxFor(n)) delete S.swaps[n]; save(); openRoutine(+el.dataset.i, false); },
+  runNew: () => openRunForm(null),
+  runEdit: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunForm(r); },
+  runHistory: () => openRunHistory(),
+  runRate: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunRate(r); },
+  runGo: (el) => { closeSheet(); UI.date = el.dataset.k; UI.tab = 'workout'; render(); window.scrollTo(0, 0); },
+  runSave: (el) => {
+    const v = (id) => { const x = $('#' + id).value.trim(); return x === '' ? null : num(x); };
+    const r = { type: $('#rnType').value, dist: v('rnDist'), sec: parseDur($('#rnTime').value), avgHr: v('rnAvgHr'), maxHr: v('rnMaxHr'), kcal: v('rnKcal'), teA: v('rnTeA'), teAn: v('rnTeAn'), vo2: v('rnVo2'), cad: v('rnCad'), elev: v('rnElev'), stride: v('rnStride'), osc: v('rnOsc'), gct: v('rnGct'), floors: v('rnFloors'), rec: v('rnRec'), notes: $('#rnNotes').value.trim() };
+    if (!r.dist && !r.sec) { toast('Type at least the distance or the time'); return; }
+    const k = UI.date; S.runs[k] = S.runs[k] || [];
+    const old = el.dataset.id && S.runs[k].find(x => x.id === el.dataset.id);
+    if (old) Object.assign(old, r); else S.runs[k].push(Object.assign({ id: uid() }, r));
+    const b = runBests(); const isBest = !old && b && b.fastest && b.fastest.d === k && runPace(b.fastest) === runPace(r) && allRuns().filter(x => /run/i.test(x.type) && num(x.dist) >= 1).length > 1;
+    save(); render(); toast(isBest ? '🏆 New fastest pace!' : 'Run saved');
+    openRunRate(old || S.runs[k][S.runs[k].length - 1]);
+  },
+  runDel: (el) => {
+    if (!confirm('Delete this run?')) return;
+    const k = UI.date; S.runs[k] = (S.runs[k] || []).filter(x => x.id !== el.dataset.id); if (!S.runs[k].length) Reflect.deleteProperty(S.runs, k);
+    save(); closeSheet(); render();
+  },
   buildOwn: () => { UI.own = UI.own || { groups: [], per: 3 }; openBuildOwn(); },
   ownToggle: (el) => { const g = el.dataset.g, a = UI.own.groups; const i = a.indexOf(g); if (i >= 0) a.splice(i, 1); else a.push(g); openBuildOwn(); },
   ownPer: (el) => { UI.own.per = +el.dataset.n; openBuildOwn(); },
@@ -2514,7 +2677,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun };
 </script>
 </body>
 </html>
