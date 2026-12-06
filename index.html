@@ -843,8 +843,9 @@ function openRoutine(i, picking) {
     openSheet(`<div class="sheethead"><h2 style="margin:0">${esc(d.name)}</h2><button class="ghost" data-act="closeSheet">‹ Back</button></div>
       <button class="primary big" data-act="startWorkout" data-i="${i}">▶️ Do the full workout<br><span class="small">${d.exercises.length} ${d.sheet ? 'moves in order, 1 set each, like the sheet' : 'exercises'}</span></button>
       <div class="spacer"></div><button class="big" data-act="routinePick" data-i="${i}">✋ Pick exercises myself<br><span class="small muted">Choose some of the ${uniq.length} exercises, 3 sets each</span></button>
-      ${pull ? '<div class="muted small" style="margin-top:10px">No pull-up bar? Do a TRX row instead (wide grip for wide pull-ups, palms up for chin-ups) and log it on the same line, so your records still line up.</div>' : ''}
-      <div class="card" style="margin-top:10px"><h3>What's in it</h3>${d.exercises.map((n, j) => `<div class="small" style="margin-top:3px">${j + 1}. ${esc(n)}</div>`).join('')}</div>`);
+      ${pull ? (d.exercises.some(n => trxFor(n) && S.swaps && S.swaps[n]) ? `<div class="small good" style="margin-top:10px">✓ Pull-ups and chin-ups are swapped for TRX rows. <button class="ghost" data-act="pullUndo" data-i="${i}">Undo</button></div>`
+        : `<div class="spacer"></div><button class="big" data-act="pullToTrx" data-i="${i}">🔄 No pull-up bar? Use TRX rows instead (remembered)</button>`) : ''}
+      <div class="card" style="margin-top:10px"><h3>What's in it</h3>${d.exercises.map((n, j) => `<div class="small" style="margin-top:3px">${j + 1}. ${esc(swapName(n))}${swapName(n) !== n ? ` <span class="muted">(instead of ${esc(n)})</span>` : ''}</div>`).join('')}</div>`);
     return;
   }
   UI.pickSel = UI.pickSel && UI.pickSel.i === i ? UI.pickSel : { i, names: [] };
@@ -898,6 +899,7 @@ function renderWorkout() {
       <button class="ghost" data-act="exMove" data-ei="${ei}" data-d="-1" aria-label="Move up" ${ei === 0 ? 'disabled style="opacity:.3"' : ''}>▲</button>
       <button class="ghost" data-act="exMove" data-ei="${ei}" data-d="1" aria-label="Move down" ${ei === w.exercises.length - 1 ? 'disabled style="opacity:.3"' : ''}>▼</button>
       <button class="ghost" data-act="exInfo" data-ei="${ei}" aria-label="How to do it">ⓘ</button><button class="ghost" data-act="exMenu" data-ei="${ei}">•••</button></div></div>
+      ${ex.was ? `<div class="small" style="color:var(--blue)">🔄 instead of ${esc(ex.was)}</div>` : ''}
       <div class="muted small">${last ? 'Last time (' + shortDate(last.date) + '): ' + setsText(last.sets) : 'First time logging this one.'}</div>
       <div class="setrow muted small" style="margin-top:8px"><div class="n">Set</div><div class="n">Weight (${S.settings.units})</div><div class="n">Reps</div><div></div></div>
       ${ex.sets.map((s, si) => `<div class="setrow"><div class="n">${si + 1}</div>
@@ -1020,10 +1022,12 @@ function startWorkout(i) {
   let name = 'Extra workout', exercises = [];
   if (i >= 0) { name = S.split[i].name; exercises = S.split[i].exercises.slice(); }
   const defSets = i >= 0 && S.split[i].sets ? S.split[i].sets : 3;
-  S.workouts[k] = { day: i >= 0 ? i : null, name, notes: '', startedAt: Date.now(), exercises: exercises.map(n => {
+  const sheet = i >= 0 && S.split[i].sheet;
+  S.workouts[k] = { day: i >= 0 ? i : null, name, notes: '', startedAt: Date.now(), exercises: exercises.map(n0 => {
+    const n = swapName(n0);
     const last = lastSetsFor(n, k);
-    const count = last ? last.sets.length : defSets;
-    return { name: n, sets: Array.from({ length: count }, () => ({ w: '', r: '' })) };
+    const count = sheet ? 1 : last ? last.sets.length : defSets;
+    return Object.assign({ name: n, sets: Array.from({ length: count }, () => ({ w: '', r: '' })) }, n !== n0 ? { was: n0 } : {});
   }) };
   save(); render();
 }
@@ -1526,7 +1530,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-06 workouts-2';
+const APP_VERSION = '2026-12-06 trx-swap';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1558,6 +1562,7 @@ function renderMore() {
       <label>Name</label><input data-split-name="${i}" value="${esc(d.name)}">
       <label>Exercises</label><textarea data-split-ex="${i}">${esc(d.exercises.join('\n'))}</textarea>
       <div class="row between"><button class="ghost" data-act="splitLib" data-i="${i}">＋ Add from exercise library</button><button class="ghost" style="color:var(--bad)" data-act="splitDel" data-i="${i}">Delete</button></div></details>`).join('')}
+    ${S.swaps && Object.keys(S.swaps).length ? `<h3 style="margin-top:12px">🔄 My swaps</h3>${Object.entries(S.swaps).map(([a, b]) => `<div class="item"><div class="grow small">${esc(a)} → <b>${esc(b)}</b></div><button class="ghost" data-act="swapForget" data-n="${esc(a)}">Remove</button></div>`).join('')}` : ''}
     <div class="spacer"></div><button class="big" data-act="splitNew">＋ New workout</button>
     <div class="spacer"></div><button class="primary big" data-act="saveSplit">Save workouts</button>
   </div>
@@ -1836,12 +1841,63 @@ async function importPhotos(j) {
    ========================================================= */
 const EX_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/';
 let EX = null;
-async function loadEx() { if (!EX) { const r = await fetch('exercises.json'); EX = await r.json(); } return EX; }
+/* TRX moves (Otis has a TRX, no pull-up bar). Added to the exercise library. No pictures. */
+const TRX_EX = [
+  ['TRX Wide Row', ['lats', 'middle back'], ['biceps', 'shoulders'], 'Swap for wide-grip pull-ups.', ['Face the anchor, hold the handles with palms down and hands wider than your shoulders.', 'Walk your feet forward and lean back until your arms are straight and your body is a straight line from head to heels.', 'Pull your chest up to the handles, elbows out wide, squeezing your shoulder blades together.', 'Lower slowly until your arms are straight. Walk your feet closer to the anchor to make it harder.']],
+  ['TRX Underhand Row', ['lats', 'biceps'], ['middle back'], 'Swap for chin-ups and reverse-grip pull-ups.', ['Hold the handles with palms facing up, about shoulder-width apart.', 'Lean back with straight arms and a straight body, heels on the floor.', 'Pull your chest to your hands, keeping elbows close to your sides.', 'Lower slowly. Walk your feet forward to make it harder.']],
+  ['TRX Close-Grip Row', ['lats', 'middle back'], ['biceps'], 'Swap for close-grip pull-ups.', ['Hold both handles close together, palms facing each other.', 'Lean back with straight arms and a straight body.', 'Pull your chest to your hands, elbows tight to your ribs.', 'Lower slowly with control.']],
+  ['TRX Switch-Grip Row', ['lats', 'middle back'], ['biceps'], 'Swap for switch-grip pull-ups. Change grip every 2 reps.', ['Start with palms down, wide grip, leaning back with a straight body.', 'Do 2 rows, then switch to palms up for 2 rows.', 'Keep switching every 2 reps until the set is done.']],
+  ['TRX Single-Arm Row', ['lats', 'middle back'], ['biceps', 'abdominals'], 'Swap for towel pull-ups or corn cob pull-ups.', ['Hold one handle with one hand, the other arm free.', 'Lean back with a straight body and stop your body from twisting.', 'Pull your chest up to the handle, then lower slowly.', 'Do all reps on one side, then switch.']],
+  ['TRX High Row', ['shoulders', 'middle back'], ['traps'], 'Works the back of the shoulders.', ['Hold the handles palms down, lean back with straight arms.', 'Pull the handles toward your face with elbows high, out to the sides.', 'Squeeze your shoulder blades, then lower slowly.']],
+  ['TRX Y-Fly', ['shoulders'], ['traps', 'middle back'], '', ['Hold the handles palms down, lean back with straight arms.', 'Raise your arms up and out into a Y shape, pulling your body up.', 'Lower slowly back to the start.']],
+  ['TRX Chest Press', ['chest'], ['triceps', 'shoulders'], '', ['Face away from the anchor, handles at chest height, arms straight in front.', 'Lean forward with a straight body.', 'Bend your elbows to lower your chest between your hands, then press back up.', 'Step your feet back to make it harder.']],
+  ['TRX Bicep Curl', ['biceps'], [], '', ['Face the anchor, palms up, lean back with straight arms.', 'Curl your hands toward your forehead, keeping elbows high and still.', 'Lower slowly.']],
+  ['TRX Triceps Extension', ['triceps'], [], '', ['Face away from the anchor, hands overhead holding the handles.', 'Lean forward and bend your elbows so your head goes under your hands.', 'Straighten your arms to push back up, keeping elbows pointed forward.']],
+  ['TRX Squat', ['quadriceps', 'glutes'], ['hamstrings'], '', ['Face the anchor, hold the handles with arms straight.', 'Sit back into a squat, using the straps lightly for balance.', 'Stand back up by pushing through your heels.']],
+  ['TRX Max-Rep Row', ['lats', 'middle back'], ['biceps'], 'Swap for max-rep pull-ups. As many good reps as you can.', ['Set up like a wide row, palms down.', 'Do as many rows as you can with good form.', 'Stop when your body starts to sag or twist.']],
+].map(([n, p, s, note, i]) => ({ id: 'trx_' + n.toLowerCase().replace(/[^a-z]+/g, '_'), n, lv: 'beginner', eq: 'trx', p, s, c: 'strength', im: 0, i: note ? [note].concat(i) : i }));
+
+// Which TRX move fits each pull-up / chin-up on the worksheet
+function trxFor(name) {
+  const n = name.toLowerCase();
+  if (!/pull-up|chin-up/.test(n)) return null;
+  if (/chin-up|reverse grip/.test(n)) return 'TRX Underhand Row';
+  if (/closed grip|close grip/.test(n)) return 'TRX Close-Grip Row';
+  if (/switch grip/.test(n)) return 'TRX Switch-Grip Row';
+  if (/towel|corn cob/.test(n)) return 'TRX Single-Arm Row';
+  if (/max rep/.test(n)) return 'TRX Max-Rep Row';
+  return 'TRX Wide Row';
+}
+const swapName = (n) => (S.swaps && S.swaps[n]) || n;
+function applySwaps(names) { return names.map(swapName); }
+function openSwap(ei) {
+  const ex = S.workouts[UI.date].exercises[ei];
+  const orig = ex.was || ex.name;
+  const t = trxFor(orig);
+  const ideas = [t, ...(/push-up/i.test(orig) ? ['TRX Chest Press'] : []), ...(/curl/i.test(orig) ? ['TRX Bicep Curl'] : []), ...(/tricep/i.test(orig) ? ['TRX Triceps Extension'] : []), ...(/shoulder|fly|flys/i.test(orig) ? ['TRX Y-Fly', 'TRX High Row'] : [])].filter(Boolean);
+  openSheet(`<div class="sheethead"><h2 style="margin:0">🔄 Swap exercise</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="muted small">Swap <b>${esc(ex.name)}</b> for something else.</div>
+    ${ideas.length ? `<h3 style="margin-top:10px">Good swaps</h3>` + ideas.map(n => `<button class="big" style="margin-top:6px;text-align:left" data-act="swapTo" data-ei="${ei}" data-n="${esc(n)}">${esc(n)}</button>`).join('') : ''}
+    <label class="row" style="color:var(--text);font-size:16px;margin:12px 0"><input id="swapAlways" type="checkbox" checked style="width:22px;height:22px"> <span>Always use this swap in my workouts</span></label>
+    <button class="big" data-act="swapLib" data-ei="${ei}">📚 Pick from the exercise library</button>
+    <div class="spacer"></div><button class="big" data-act="swapType" data-ei="${ei}">✏️ Type an exercise name</button>
+    ${S.swaps && S.swaps[orig] ? `<div class="spacer"></div><button class="ghost" data-act="swapForget" data-n="${esc(orig)}">Stop swapping ${esc(orig)}</button>` : ''}`);
+}
+function doSwap(ei, newName, always) {
+  const w = S.workouts[UI.date], ex = w.exercises[ei];
+  const orig = ex.was || ex.name;
+  S.swaps = S.swaps || {};
+  if (always) S.swaps[orig] = newName;
+  for (const e of (always ? w.exercises.filter(e => (e.was || e.name) === orig) : [ex])) { e.name = newName; e.was = orig; }
+  save(); closeSheet(); render(); toast(always ? `Swapped. ${newName} will be used every time.` : 'Swapped for today');
+}
+
+async function loadEx() { if (!EX) { const r = await fetch('exercises.json'); EX = (await r.json()).concat(TRX_EX); } return EX; }
 const cap = (s) => String(s || '').replace(/\b\w/g, c => c.toUpperCase());
 let lib = {};
 function openLibrary(ctx) { lib = Object.assign({ mode: 'browse', day: null, q: '', muscle: '', equip: '', shown: 40 }, ctx || {}); renderLibShell(); }
 async function renderLibShell() {
-  const title = lib.mode === 'workout' ? 'Add exercise' : lib.mode === 'split' ? `Add to Day ${lib.day + 1}` : 'Exercise library';
+  const title = lib.mode === 'swap' ? 'Swap exercise' : lib.mode === 'workout' ? 'Add exercise' : lib.mode === 'split' ? 'Add to ' + S.split[lib.day].name : 'Exercise library';
   openSheet(`<div class="sheethead"><h2 style="margin:0">${title}</h2><button class="ghost" data-act="closeSheet">${lib.mode === 'split' ? 'Done' : 'Close'}</button></div>
     ${lib.mode === 'split' ? `<div class="muted small" style="margin-bottom:8px">Adding to <b>${esc(S.split[lib.day].name)}</b>. Tap an exercise, then tap Add. Add as many as you like.</div>` : ''}
     ${lib.mode === 'workout' ? '<button class="big" data-act="addCustomExercise" style="margin-bottom:8px">✏️ Type my own exercise name</button>' : ''}
@@ -1877,7 +1933,8 @@ function listLib() {
 function showExercise(id) {
   const e = EX.find(x => x.id === id); if (!e) return;
   let btns = '';
-  if (lib.mode === 'workout') btns = `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to this workout</button>`;
+  if (lib.mode === 'swap') btns = `<button class="primary big" data-act="swapToLib" data-id="${esc(e.id)}">🔄 Swap in this exercise</button>`;
+  else if (lib.mode === 'workout') btns = `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to this workout</button>`;
   else if (lib.mode === 'split') btns = `<button class="primary big" data-act="libAddSplit" data-id="${esc(e.id)}" data-day="${lib.day}">Add to ${esc(S.split[lib.day].name)}</button>`;
   else {
     if (S.workouts[UI.date] && lib.mode !== 'view') btns += `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to ${UI.date === todayKey() ? "today's" : 'this'} workout</button><div class="spacer"></div>`;
@@ -2132,7 +2189,7 @@ const actions = {
     const { i, names } = UI.pickSel; if (!names.length) return;
     const d = S.split[i], k = UI.date;
     const ordered = [...new Set(d.exercises)].filter(n => names.includes(n));
-    S.workouts[k] = { day: i, name: d.name + ' (my pick)', notes: '', startedAt: Date.now(), exercises: ordered.map(n => { const last = lastSetsFor(n, k); return { name: n, sets: Array.from({ length: last && last.sets.length > 1 ? last.sets.length : 3 }, () => ({ w: '', r: '' })) }; }) };
+    S.workouts[k] = { day: i, name: d.name + ' (my pick)', notes: '', startedAt: Date.now(), exercises: ordered.map(n0 => { const n = swapName(n0); const last = lastSetsFor(n, k); return { name: n, ...(n !== n0 ? { was: n0 } : {}), sets: Array.from({ length: last && last.sets.length > 1 ? last.sets.length : 3 }, () => ({ w: '', r: '' })) }; }) };
     UI.pickSel = null; save(); closeSheet(); render(); window.scrollTo(0, 0);
   },
   backToList: () => {
@@ -2141,12 +2198,24 @@ const actions = {
     if (logged && !confirm('Go back to the workout list? The sets you typed for this workout will be removed.')) return;
     delete S.workouts[k]; save(); render(); window.scrollTo(0, 0);
   },
+  exSwap: (el) => openSwap(+el.dataset.ei),
+  swapTo: (el) => doSwap(+el.dataset.ei, el.dataset.n, $('#swapAlways') ? $('#swapAlways').checked : true),
+  swapType: (el) => { const always = $('#swapAlways').checked; const n = prompt('Exercise name'); if (n && n.trim()) doSwap(+el.dataset.ei, n.trim(), always); },
+  swapLib: (el) => { UI.swapAlways = $('#swapAlways').checked; openLibrary({ mode: 'swap', ei: +el.dataset.ei, q: 'trx' }); },
+  swapToLib: (el) => { const e = EX.find(x => x.id === el.dataset.id); if (e) doSwap(lib.ei, e.n, UI.swapAlways !== false); },
+  swapForget: (el) => { if (S.swaps) delete S.swaps[el.dataset.n]; save(); closeSheet(); render(); toast('Swap removed'); },
+  pullToTrx: (el) => {
+    S.swaps = S.swaps || {};
+    for (const d of S.split) for (const n of d.exercises) { const t = trxFor(n); if (t) S.swaps[n] = t; }
+    save(); openRoutine(+el.dataset.i, false); toast('Pull-ups and chin-ups will use TRX rows');
+  },
+  pullUndo: (el) => { for (const n of Object.keys(S.swaps || {})) if (trxFor(n)) delete S.swaps[n]; save(); openRoutine(+el.dataset.i, false); },
   buildOwn: () => { UI.own = UI.own || { groups: [], per: 3 }; openBuildOwn(); },
   ownToggle: (el) => { const g = el.dataset.g, a = UI.own.groups; const i = a.indexOf(g); if (i >= 0) a.splice(i, 1); else a.push(g); openBuildOwn(); },
   ownPer: (el) => { UI.own.per = +el.dataset.n; openBuildOwn(); },
   ownStart: () => {
     const list = buildOwn(UI.own.groups, UI.own.per), k = UI.date;
-    S.workouts[k] = { day: null, name: UI.own.groups.join(', '), notes: '', startedAt: Date.now(), exercises: list.map(n => ({ name: n, sets: newSetsFor(n) })) };
+    S.workouts[k] = { day: null, name: UI.own.groups.join(', '), notes: '', startedAt: Date.now(), exercises: list.map(n0 => { const n = swapName(n0); return Object.assign({ name: n, sets: newSetsFor(n) }, n !== n0 ? { was: n0 } : {}); }) };
     save(); closeSheet(); render(); window.scrollTo(0, 0);
   },
   ownSave: () => {
@@ -2299,6 +2368,7 @@ const actions = {
     openSheet(`<div class="sheethead"><h2 style="margin:0">${esc(ex.name)}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
       <button class="big" data-act="exMove" data-ei="${ei}" data-d="-1">Move up</button><div class="spacer"></div>
       <button class="big" data-act="exMove" data-ei="${ei}" data-d="1">Move down</button><div class="spacer"></div>
+      <button class="primary big" data-act="exSwap" data-ei="${ei}">🔄 Swap for a different exercise</button><div class="spacer"></div>
       <button class="big" data-act="exRename" data-ei="${ei}">Rename</button><div class="spacer"></div>
       <button class="danger big" data-act="exDelete" data-ei="${ei}">Remove from this workout</button>`);
   },

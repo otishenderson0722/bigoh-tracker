@@ -475,6 +475,28 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
     return { names: m.split.map(x => x.name), n: m.split[1].exercises.length, v: m.tplV }; });
   check('Old worksheet workouts are replaced in place by the exact sheet versions', mg.names[0] === 'My day' && mg.names[1] === 'Shoulders & Arms' && mg.n === 30 && mg.v === 2 && mg.names.length === 8, mg);
 
+  // 18h. TRX rows: in the library, one-tap swap for pull-ups, and swap any exercise
+  await page.evaluate(() => { const B = window.__bigoh; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.UI.tab = 'workout'; B.render(); });
+  await page.click('[data-act=library]');
+  await page.fill('#libQ', 'trx row'); await page.dispatchEvent('#libQ', 'input');
+  await page.waitForSelector('#libList .item', { timeout: 5000 }).catch(() => {});
+  check('Library finds TRX rows', await page.isVisible('#libList .item .name:text-is("TRX Wide Row")'));
+  await page.click('[data-act=closeSheet]');
+  const cbJ = await page.evaluate(() => window.__bigoh.S.split.findIndex(x => x.name === 'Chest & Back'));
+  await page.click(`[data-act=openRoutine][data-i="${cbJ}"]`);
+  await page.click('#sheet [data-act=pullToTrx]');
+  check('One tap swaps all pull-ups for TRX rows', await page.isVisible('#sheet >> text=TRX Wide Row') && await page.isVisible('#sheet >> text=swapped for TRX rows'));
+  await page.click('#sheet [data-act=startWorkout]');
+  const tw = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date].exercises.slice(0, 4).map(e => e.name + '|' + (e.was || '')));
+  check('Workout uses TRX Wide Row and TRX Underhand Row, noting what they replace', tw[1] === 'TRX Wide Row|Wide Front Pull-Ups' && tw[3] === 'TRX Underhand Row|Reverse Grip Chin-Ups', tw);
+  check('Shows "instead of" on the swapped exercise', await page.isVisible('text=instead of Wide Front Pull-Ups'));
+  await page.click('#exCard0 [data-act=exMenu]');
+  await page.click('#sheet [data-act=exSwap]');
+  await page.click('#sheet [data-act=swapTo][data-n="TRX Chest Press"]');
+  const sw = await page.evaluate(() => { const w = window.__bigoh.S.workouts[window.__bigoh.UI.date]; return { a: w.exercises[0].name, b: w.exercises[13].name, m: window.__bigoh.S.swaps['Standard Push-Ups'] }; });
+  check('Swapping push-ups (always) changes both rounds and is remembered', sw.a === 'TRX Chest Press' && sw.b === 'TRX Chest Press' && sw.m === 'TRX Chest Press', sw);
+  await page.evaluate(() => { const B = window.__bigoh; B.S.swaps = {}; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.render(); });
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));
