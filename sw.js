@@ -1,7 +1,7 @@
 // Offline support. App files: try the network first (so updates show up),
 // fall back to the saved copy when there is no signal.
 // Food lookups (Open Food Facts) are never cached here.
-const CACHE = 'bigoh-v26';
+const CACHE = 'bigoh-v27';
 const IMG_CACHE = 'bigoh-exercise-images';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './zxing.min.js', './exercises.json', './basic-foods.json',

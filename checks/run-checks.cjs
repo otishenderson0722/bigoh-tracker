@@ -562,6 +562,74 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.evaluate(() => { const B = window.__bigoh; B.UI.tab = 'workout'; B.render(); });
   await page.evaluate(() => { const B = window.__bigoh; B.S.runs = {}; B.S.places = []; B.S.settings.lastPlace = ''; B.render(); });
 
+  // 18j. Today's workout: picks the next workout and sets targets from past sessions
+  const tg = await page.evaluate(() => {
+    const B = window.__bigoh, S = B.S, k = B.UI.date, W = S.workouts;
+    const ex = (name, sets) => ({ name, sets: sets.map(([w, r]) => ({ w, r })) });
+    W['2001-03-01'] = { day: null, name: 'T', exercises: [ex('Tgt Curl', [[25, 10], [25, 9]]), ex('Tgt Press', [[30, 12], [30, 12]]), ex('Tgt Pushup', [['', 15], ['', 12]]), ex('Tgt Row', [[40, 10]]), ex('Tgt Twice', [['', 10]]), ex('Tgt Twice', [['', 8]])] };
+    W['2001-02-20'] = { day: null, name: 'T', exercises: [ex('Tgt Row', [[40, 12]])] };
+    W['2001-03-02'] = { day: null, name: 'T2', rpe: 10, exercises: [ex('Tgt Squat', [[50, 10]])] };
+    const t = (n, o, tired) => { const r = B.targetFor(n, k, o || 0, tired); return r ? r.sets.map(s => s.w + 'x' + s.r).join(',') : null; };
+    const out = { curl: t('Tgt Curl'), press: t('Tgt Press'), push: t('Tgt Pushup'), row: t('Tgt Row'), squat: t('Tgt Squat'), twice2: t('Tgt Twice', 1), tired: t('Tgt Curl', 0, true), none: t('Never Done Move') };
+    for (const d of ['2001-03-01', '2001-02-20', '2001-03-02']) delete W[d];
+    return out;
+  });
+  check('Target: same weight, 1 more rep (25×10, 25×9 → 25×11, 25×10)', tg.curl === '25x11,25x10', tg);
+  check('Target: 12 reps on every set → add 5 lb, back to 8 reps', tg.press === '35x8,35x8', tg);
+  check('Target: bodyweight moves get 1 more rep', tg.push === 'x16,x13', tg);
+  check('Target: holds steady after doing less than the time before', tg.row === '40x10', tg);
+  check('Target: holds steady after an all-out (10/10) workout', tg.squat === '50x10', tg);
+  check('Target: a move done twice uses its own second-round numbers', tg.twice2 === 'x9', tg);
+  check('Target: recovery day keeps last time\'s numbers; no target for a new move', tg.tired === '25x10,25x9' && tg.none === null, tg);
+  const rdy = await page.evaluate(() => {
+    const B = window.__bigoh, S = B.S, saved = JSON.stringify(S.body);
+    for (let d = 5; d <= 19; d++) S.body['2001-03-' + String(d).padStart(2, '0')] = { rhr: 55, hrv: 50 };
+    S.body['2001-03-20'] = { rhr: 62, hrv: 49 };
+    const a = B.readiness('2001-03-20');
+    S.body['2001-03-20'] = { rhr: 56, hrv: 48 };
+    const b = B.readiness('2001-03-20');
+    S.body = JSON.parse(saved);
+    return { a, b };
+  });
+  check('Resting HR 7 above usual makes it a recovery day; normal numbers do not', rdy.a && rdy.a.tired && /62/.test(rdy.a.msg) && rdy.b && !rdy.b.tired, rdy);
+  const nx = await page.evaluate(() => {
+    const B = window.__bigoh, S = B.S, k = B.UI.date;
+    const keep = S.split; S.split = [{ name: 'A', exercises: ['x'] }, { name: 'B', exercises: ['x'] }, { name: 'C', exercises: ['x'] }, { name: 'D', exercises: ['x'] }];
+    S.workouts['2001-04-01'] = { day: 2, name: 'C', exercises: [] }; S.workouts['2001-04-02'] = { day: 0, name: 'A', exercises: [] };
+    const a = B.nextRoutines(k).map(i => S.split[i].name).join('');
+    S.workouts['2001-04-03'] = { day: 1, name: 'B', exercises: [] }; S.workouts['2001-04-04'] = { day: 3, name: 'D', exercises: [] };
+    const b = B.nextRoutines(k).map(i => S.split[i].name).join('');
+    for (const d of ['2001-04-01', '2001-04-02', '2001-04-03', '2001-04-04']) delete S.workouts[d];
+    S.split = keep; return { a, b };
+  });
+  check('Next workout: never-done ones first (in order after your last), then the longest ago', nx.a === 'BDCA' && nx.b === 'CABD', nx);
+  // through the screen
+  await page.evaluate(() => {
+    const B = window.__bigoh, S = B.S;
+    window.__keepSplit = S.split; Reflect.deleteProperty(S.workouts, B.UI.date);
+    S.split = [{ name: 'Test Upper', exercises: ['Tgt Curl', 'Tgt Pushup'] }, { name: 'Test Lower', exercises: ['Tgt Squat'] }];
+    S.workouts['2001-03-01'] = { day: 0, name: 'Test Upper', exercises: [{ name: 'Tgt Curl', sets: [{ w: 25, r: 10 }, { w: 25, r: 10 }] }, { name: 'Tgt Pushup', sets: [{ w: '', r: 15 }] }] };
+    S.workouts['2001-03-03'] = { day: 1, name: 'Test Lower', exercises: [{ name: 'Tgt Squat', sets: [{ w: 50, r: 10 }] }] };
+    B.UI.tab = 'workout'; B.render();
+  });
+  check('Workout tab has a "Today\'s workout" button naming the next one', await page.isVisible('[data-act=todayOpen] >> text=Next up: Test Upper'));
+  await page.click('[data-act=todayOpen]');
+  const ts = await page.textContent('#sheet');
+  check('Today\'s workout shows each exercise with its target', /Test Upper/.test(ts) && /25×11, 25×11/.test(ts) && /16 reps/.test(ts), ts.slice(0, 400));
+  await page.click('[data-act=todayOther]');
+  check('"Something else" offers the next workout', /Test Lower/.test(await page.textContent('#sheet')));
+  await page.click('[data-act=todayOther]');
+  await page.click('[data-act=todayStart]');
+  const tw2 = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date]);
+  check('Start begins that workout', tw2 && tw2.day === 0 && tw2.exercises.length === 2 && tw2.exercises[0].sets.length === 2, tw2);
+  check('Each exercise card shows today\'s target', await page.isVisible('#exCard0 >> text=🎯 Today'));
+  await page.click('#exCard0 [data-act=useTarget]');
+  const filled = await page.evaluate(() => window.__bigoh.S.workouts[window.__bigoh.UI.date].exercises[0].sets.map(s => s.w + 'x' + s.r).join(','));
+  check('"I did the target" fills in the empty sets (25×11, 25×11)', filled === '25x11,25x11', filled);
+  await page.click('[data-act=finishWorkout]');
+  check('Workout score says how many targets you hit', /hit your target on all 1/.test(await page.textContent('#scoreCard')), await page.textContent('#scoreCard').catch(() => ''));
+  await page.evaluate(() => { const B = window.__bigoh, S = B.S; for (const d of ['2001-03-01', '2001-03-03', B.UI.date]) Reflect.deleteProperty(S.workouts, d); S.split = window.__keepSplit; B.render(); });
+
   // 19. Reminder files are served
   const ics = await page.evaluate(async () => (await fetch('reminders/weigh-in.ics')).text());
   check('Calendar reminder file is valid', ics.includes('BEGIN:VEVENT') && ics.includes('RRULE:FREQ=DAILY'), ics.slice(0, 80));

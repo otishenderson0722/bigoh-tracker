@@ -781,14 +781,89 @@ function lastWorkoutBefore(k) {
   const keys = Object.keys(S.workouts).filter(x => x < k).sort();
   return keys.length ? S.workouts[keys[keys.length - 1]] : null;
 }
-function lastSetsFor(name, k) {
+// occ: which time this move appears in the workout (sheet workouts repeat moves in round 2)
+function lastSetsFor(name, k, occ = 0) {
   const keys = Object.keys(S.workouts).filter(x => x < k).sort().reverse();
   const nm = name.trim().toLowerCase();
   for (const x of keys) {
-    const ex = (S.workouts[x].exercises || []).find(e => e.name.trim().toLowerCase() === nm && e.sets.some(s => s.r || s.w));
-    if (ex) return { date: x, sets: ex.sets.filter(s => s.r || s.w) };
+    const list = (S.workouts[x].exercises || []).filter(e => e.name.trim().toLowerCase() === nm && e.sets.some(s => s.r || s.w));
+    if (list.length) { const ex = list[Math.min(occ, list.length - 1)]; return { date: x, sets: ex.sets.filter(s => s.r || s.w) }; }
   }
   return null;
+}
+const occOf = (list, i) => list.slice(0, i).filter(e => e.name.trim().toLowerCase() === list[i].name.trim().toLowerCase()).length;
+
+/* Today's workout: targets come from your last sessions ("double progression"):
+   same weight and 1 more rep each time, up to 12 reps; once every set hits 12, add 5 lb and start again at 8.
+   Bodyweight moves: 1 more rep (2 if it felt easy). Hold steady if the last one was all-out (10/10),
+   if you did less than the time before, or if resting HR / HRV say you are not recovered. */
+const REP_TOP = 12, REP_LOW = 8;
+function readiness(k) {
+  const near = [0, 1].map(n => S.body[addDays(k, -n)]).find(b => b && (num(b.rhr) > 0 || num(b.hrv) > 0));
+  if (!near) return null;
+  const base = (key) => avgOf(Object.keys(S.body).filter(x => x < addDays(k, -1) && x >= addDays(k, -15) && num(S.body[x][key]) > 0).map(x => num(S.body[x][key])));
+  const rB = base('rhr'), hB = base('hrv'), msgs = [];
+  if (num(near.rhr) > 0 && rB && num(near.rhr) >= rB + 5) msgs.push(`resting heart rate is ${num(near.rhr)}, up from your usual ${r0(rB)}`);
+  if (num(near.hrv) > 0 && hB && num(near.hrv) <= hB * 0.85) msgs.push(`HRV is ${num(near.hrv)}, down from your usual ${r0(hB)}`);
+  return msgs.length ? { tired: true, msg: 'Your ' + msgs.join(' and ') + '. Your body may still be recovering, so today\u2019s targets match last time instead of going up.' } : { tired: false };
+}
+function targetFor(name, k, occ = 0, tired = false) {
+  const last = lastSetsFor(name, k, occ);
+  const sets = last ? last.sets.filter(s => num(s.r) > 0) : [];
+  if (!sets.length) return null;
+  const bw = sets.every(s => !(num(s.w) > 0));
+  const rpe = num((S.workouts[last.date] || {}).rpe);
+  const easy = rpe && rpe < 7;
+  const load = (ss) => ss.reduce((a, s) => a + (bw ? 1 : num(s.w)) * num(s.r), 0);
+  const prev = lastSetsFor(name, last.date, occ);
+  const dropped = prev && load(sets) < load(prev.sets.filter(s => num(s.r) > 0)) * 0.95;
+  let out, why;
+  if (tired || rpe >= 10 || dropped) {
+    out = sets.map(s => ({ w: bw ? '' : num(s.w), r: num(s.r) }));
+    why = tired ? 'Recovery day: match last time.' : rpe >= 10 ? 'Last time was all-out. Match it today.' : 'A bit less than the time before last. Match last time first.';
+  } else if (bw) {
+    out = sets.map(s => ({ w: '', r: num(s.r) + (easy ? 2 : 1) }));
+    why = easy ? 'Felt easy last time: 2 more reps each set.' : '1 more rep each set than last time.';
+  } else if (sets.every(s => num(s.r) >= REP_TOP)) {
+    const step = S.settings.units === 'kg' ? 2.5 : 5;
+    out = sets.map(s => ({ w: num(s.w) + step, r: REP_LOW }));
+    why = `You hit ${REP_TOP} reps on every set. Go up ${step} ${S.settings.units} and start at ${REP_LOW} reps.`;
+  } else {
+    out = sets.map(s => ({ w: num(s.w), r: Math.min(REP_TOP, num(s.r) + (easy ? 2 : 1)) }));
+    why = `Same weight, ${easy ? '2 more reps' : '1 more rep'} each set (up to ${REP_TOP}, then add weight).`;
+  }
+  return { sets: out, why, bw, from: last.date };
+}
+const targetText = (t) => t.bw ? t.sets.map(s => s.r).join(', ') + ' reps' : t.sets.map(s => `${s.w}×${s.r}`).join(', ');
+// Which workout is next: the one you haven't done for the longest; never-done ones in list order after your last one
+function nextRoutines(k) {
+  const lastK = Object.keys(S.workouts).filter(x => x < k && S.workouts[x].day != null && S.split[S.workouts[x].day]).sort().pop();
+  const li = lastK ? S.workouts[lastK].day : -1, n = S.split.length;
+  const ld = (i) => Object.keys(S.workouts).filter(x => x < k && S.workouts[x].day === i).sort().pop() || '';
+  return S.split.map((d, i) => ({ i, ld: ld(i), pos: (i - li - 1 + n) % n })).filter(x => S.split[x.i].exercises.length)
+    .sort((a, b) => a.ld.localeCompare(b.ld) || a.pos - b.pos).map(x => x.i);
+}
+function openToday(pick) {
+  const k = UI.date, order = nextRoutines(k);
+  if (!order.length) { toast('Add a workout first (More tab).'); return; }
+  UI.todayPick = ((pick || 0) % order.length + order.length) % order.length;
+  const i = order[UI.todayPick], d = S.split[i];
+  const ld = Object.keys(S.workouts).filter(x => x < k && S.workouts[x].day === i).sort().pop();
+  const rd = readiness(k);
+  const names = d.exercises.map(n0 => ({ name: swapName(n0) }));
+  const rows = names.map((e, j) => {
+    const t = targetFor(e.name, k, occOf(names, j), rd && rd.tired);
+    return `<div style="margin-top:8px"><div class="small"><b>${j + 1}. ${esc(e.name)}</b></div>
+      <div class="small">${t ? '🎯 ' + esc(targetText(t)) : '<span class="muted">No target yet (first time). Stop about 2 reps before you can’t do another.</span>'}</div>
+      ${t ? `<div class="muted small">${esc(t.why)}</div>` : ''}</div>`;
+  }).join('');
+  openSheet(`<div class="sheethead"><h2 style="margin:0">🎯 Today's workout</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="card"><h2 style="margin:0">${esc(d.name)}</h2>
+      <div class="muted small">${ld ? 'Last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) + '. It has been the longest of your workouts.' : 'You haven\u2019t done this one yet.'}</div>
+      ${rd && rd.tired ? `<div class="small warn" style="margin-top:6px">⚠️ ${esc(rd.msg)}</div>` : ''}</div>
+    <button class="primary big" data-act="todayStart" data-i="${i}">▶️ Start this workout</button>
+    <div class="spacer"></div><button class="big" data-act="todayOther">🔀 Something else${order.length > 1 ? ` (${UI.todayPick + 1} of ${order.length})` : ''}</button>
+    <div class="card" style="margin-top:10px"><h3>Targets for each exercise</h3><div class="muted small">Based on your last time. Weights are in ${S.settings.units}.</div>${rows}</div>`);
 }
 const setsText = (sets) => sets.map(s => `${s.w || 0}×${s.r || 0}`).join(', ');
 
@@ -1150,7 +1225,8 @@ function renderWorkout() {
   if (!w) {
     const last = lastWorkoutBefore(k);
     h += `<div class="card"><h2>Pick a workout</h2><div class="muted small" style="margin-bottom:8px">Any order, any day.${last ? ' Last time: <b>' + esc(last.name) + '</b>.' : ''}</div>
-      <button class="primary big" style="margin-bottom:8px" data-act="buildOwn">🧩 Build my own (pick muscles)</button>
+      ${S.split.length ? (() => { const nx = nextRoutines(k)[0]; return nx != null ? `<button class="primary big" style="margin-bottom:8px" data-act="todayOpen">🎯 Today's workout<br><span class="small">Next up: ${esc(S.split[nx].name)}, with a target for each exercise</span></button>` : ''; })() : ''}
+      <button class="big" style="margin-bottom:8px" data-act="buildOwn">🧩 Build my own (pick muscles)</button>
       ${S.split.map((d, i) => { const ld = lastRoutineDate(i); return `<button class="big" style="margin-bottom:8px;text-align:left" data-act="openRoutine" data-i="${i}"><b>${esc(d.name)}</b><br><span class="muted small">${d.sheet ? d.exercises.length + ' moves, like the sheet' : d.exercises.length + ' exercises'}${ld ? ' · last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) : ''}</span></button>`; }).join('')}
       <button class="big" data-act="startWorkout" data-i="-1">Blank workout (add exercises as you go)</button>
       <div class="spacer"></div><button class="big" data-act="library">📚 Browse the exercise library</button>
@@ -1166,18 +1242,24 @@ function renderWorkout() {
   <div class="card"><div class="row between"><h2 style="margin:0">${esc(w.name)}</h2><button class="ghost" data-act="renameWorkout">Rename</button></div>
     <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div></div>`;
   if (w.score) h += scoreCard(evalWorkout(k));
+  const rd = readiness(k);
   w.exercises.forEach((ex, ei) => {
-    const last = lastSetsFor(ex.name, k);
+    const occ = occOf(w.exercises, ei);
+    const last = lastSetsFor(ex.name, k, occ);
+    const tg = targetFor(ex.name, k, occ, rd && rd.tired);
+    const ph = (si, f) => tg && tg.sets[Math.min(si, tg.sets.length - 1)] ? esc(tg.sets[Math.min(si, tg.sets.length - 1)][f]) : last && last.sets[si] ? esc(last.sets[si][f]) : '';
     h += `<div class="card" id="exCard${ei}"><div class="row between"><h3>${esc(ex.name)}</h3><div class="row">
       <button class="ghost" data-act="exMove" data-ei="${ei}" data-d="-1" aria-label="Move up" ${ei === 0 ? 'disabled style="opacity:.3"' : ''}>▲</button>
       <button class="ghost" data-act="exMove" data-ei="${ei}" data-d="1" aria-label="Move down" ${ei === w.exercises.length - 1 ? 'disabled style="opacity:.3"' : ''}>▼</button>
       <button class="ghost" data-act="exInfo" data-ei="${ei}" aria-label="How to do it">ⓘ</button><button class="ghost" data-act="exMenu" data-ei="${ei}">•••</button></div></div>
       ${ex.was ? `<div class="small" style="color:var(--blue)">🔄 instead of ${esc(ex.was)}</div>` : ''}
       <div class="muted small">${last ? 'Last time (' + shortDate(last.date) + '): ' + setsText(last.sets) : 'First time logging this one.'}</div>
+      ${tg ? `<div class="small" style="margin-top:4px">🎯 Today: <b>${esc(targetText(tg))}</b> <span class="muted">${esc(tg.why)}</span></div>
+        ${ex.sets.some(s => (s.w === '' || s.w == null) && (s.r === '' || s.r == null)) ? `<button class="ghost small" data-act="useTarget" data-ei="${ei}">✓ I did the target (fill in the empty sets)</button>` : ''}` : ''}
       <div class="setrow muted small" style="margin-top:8px"><div class="n">Set</div><div class="n">Weight (${S.settings.units})</div><div class="n">Reps</div><div></div></div>
       ${ex.sets.map((s, si) => `<div class="setrow"><div class="n">${si + 1}</div>
-        <input type="number" inputmode="decimal" step="any" data-set="w" data-ei="${ei}" data-si="${si}" value="${s.w ?? ''}" placeholder="${last && last.sets[si] ? esc(last.sets[si].w) : ''}">
-        <input type="number" inputmode="numeric" step="1" data-set="r" data-ei="${ei}" data-si="${si}" value="${s.r ?? ''}" placeholder="${last && last.sets[si] ? esc(last.sets[si].r) : ''}">
+        <input type="number" inputmode="decimal" step="any" data-set="w" data-ei="${ei}" data-si="${si}" value="${s.w ?? ''}" placeholder="${tg && tg.bw ? '' : ph(si, 'w')}">
+        <input type="number" inputmode="numeric" step="1" data-set="r" data-ei="${ei}" data-si="${si}" value="${s.r ?? ''}" placeholder="${ph(si, 'r')}">
         <button class="icon" data-act="delSet" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`).join('')}
       <button class="ghost" style="margin-top:6px" data-act="addSet" data-ei="${ei}">＋ Add set</button></div>`;
   });
@@ -1242,6 +1324,16 @@ function evalWorkout(k) {
   parts.push({ l: 'Time', pts: !mins ? 5 : mins >= 35 && mins <= 80 ? 10 : 5, max: 10, t: mins ? `${mins} minutes` : 'Not entered' });
   const score = parts.reduce((a, p) => a + p.pts, 0);
   const tips = [];
+  const rdE = readiness(k);
+  let tgN = 0, tgHit = 0;
+  w.exercises.forEach((ex, ei) => {
+    const t = targetFor(ex.name, k, occOf(w.exercises, ei), rdE && rdE.tired); if (!t) return;
+    const ds = ex.sets.filter(done); if (!ds.length) return;
+    tgN++;
+    const ld = (ss) => ss.reduce((a, s) => a + (t.bw ? 1 : num(s.w)) * num(s.r), 0);
+    if (ld(ds) >= ld(t.sets)) tgHit++;
+  });
+  if (tgN) tips.push(tgHit === tgN ? `🎯 You hit your target on all ${tgN} exercises. Next time's targets go up.` : `🎯 You hit your target on ${tgHit} of ${tgN} exercises. Keep the same targets next time on the ones you missed.`);
   if (comp < 0.9) tips.push('Finish all your planned sets, or remove the ones you don’t plan to do.');
   if (ratio != null && ratio < 0.95) tips.push('Less total work than last time. Try adding 1–2 reps (or 5 lb) on your first exercise next time.');
   if (ratio != null && ratio >= 1.05) tips.push('More work than last time. That is how muscle grows. 💪');
@@ -1820,7 +1912,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-07 activities';
+const APP_VERSION = '2026-12-07 todays-workout';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -2482,6 +2574,15 @@ const actions = {
     S.workouts[k] = { day: i, name: d.name + ' (my pick)', notes: '', startedAt: Date.now(), exercises: ordered.map(n0 => { const n = swapName(n0); const last = lastSetsFor(n, k); return { name: n, ...(n !== n0 ? { was: n0 } : {}), sets: Array.from({ length: last && last.sets.length > 1 ? last.sets.length : 3 }, () => ({ w: '', r: '' })) }; }) };
     UI.pickSel = null; save(); closeSheet(); render(); window.scrollTo(0, 0);
   },
+  todayOpen: () => openToday(0),
+  todayOther: () => openToday((UI.todayPick || 0) + 1),
+  todayStart: (el) => { closeSheet(); startWorkout(+el.dataset.i); window.scrollTo(0, 0); },
+  useTarget: (el) => {
+    const k = UI.date, w = S.workouts[k], ei = +el.dataset.ei, ex = w && w.exercises[ei]; if (!ex) return;
+    const rd = readiness(k), t = targetFor(ex.name, k, occOf(w.exercises, ei), rd && rd.tired); if (!t) return;
+    ex.sets.forEach((s, si) => { const ts = t.sets[Math.min(si, t.sets.length - 1)]; if ((s.w === '' || s.w == null) && (s.r === '' || s.r == null)) { s.w = ts.w; s.r = ts.r; } });
+    save(); render(); toast('Filled in. Change any set that was different.');
+  },
   backToList: () => {
     const k = UI.date, w = S.workouts[k]; if (!w) return;
     const logged = w.exercises.some(e => e.sets.some(st => st.r !== '' && st.r != null || st.w !== '' && st.w != null));
@@ -2837,7 +2938,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { get S() { return S; }, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>
