@@ -876,47 +876,102 @@ function openBuildOwn() {
 /* =========================================================
    RUNS & CARDIO: numbers from the Garmin watch, typed in after the run.
    ========================================================= */
-const RUN_TYPES = ['Run', 'Treadmill run', 'Walk', 'Hike', 'Bike', 'Other cardio'];
+/* Activity types. Old saved types (Run, Treadmill run, Walk, Hike, Bike, Other cardio) keep their names.
+   cat = what it's compared with; dist: show distance; pace: 'run' (min per mi/km), 'speed' (mph), 'row' (per 500 m), '' (none). */
+const ACTS = {
+  'Run': { icon: '🏃', cat: 'run', noun: 'run', run: true, dist: true, pace: 'run', out: true, cad: 'steps/min' },
+  'Treadmill run': { icon: '🏃', cat: 'run', noun: 'run', run: true, dist: true, pace: 'run', incline: true, cad: 'steps/min' },
+  'Walk': { icon: '🚶', cat: 'walk', noun: 'walk', walk: true, dist: true, pace: 'run', out: true, cad: 'steps/min' },
+  'Treadmill walk': { icon: '🚶', cat: 'walk', noun: 'walk', walk: true, dist: true, pace: 'run', incline: true, cad: 'steps/min' },
+  'Hike': { icon: '🥾', cat: 'hike', noun: 'hike', walk: true, dist: true, pace: 'run', out: true, met: 6 },
+  'Bike': { icon: '🚴', cat: 'bike', noun: 'ride', dist: true, pace: 'speed', out: true, cad: 'rpm' },
+  'Indoor bike': { icon: '🚴', cat: 'ibike', noun: 'ride', dist: true, pace: 'speed', cad: 'rpm', met: 6.8 },
+  'Rowing': { icon: '🚣', cat: 'row', noun: 'row', dist: true, pace: 'row', unit: 'm', cad: 'strokes/min', met: 7 },
+  'Shadow boxing': { icon: '🥊', cat: 'box', noun: 'boxing session', rounds: true, met: 6 },
+  'Other cardio': { icon: '❤️', cat: 'other', noun: 'session', dist: true, pace: '', met: 6 },
+};
+const RUN_TYPES = Object.keys(ACTS);
+const act = (t) => ACTS[t] || ACTS['Other cardio'];
+const isRun = (r) => !!act(r.type).run;
 const distUnit = () => S.settings.units === 'kg' ? 'km' : 'mi';
+const actUnit = (t) => act(t).unit || distUnit();
 function parseDur(t) { // "32:15" or "1:05:30" or "45" (minutes) -> seconds
   t = String(t || '').trim(); if (!t) return 0;
   const p = t.split(':').map(Number); if (p.some(x => !isFinite(x))) return 0;
   return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : p[0] * 60;
 }
 function fmtDur(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); }
-function runPace(r) { return num(r.dist) > 0 && r.sec > 0 ? r.sec / num(r.dist) : 0; } // seconds per mi/km
-/* Altitude: thinner air slows you about 2% per 1,000 ft above 3,000 ft (about 6% at 6,000 ft). */
+function runPace(r) { return act(r.type).dist && num(r.dist) > 0 && r.sec > 0 ? r.sec / num(r.dist) : 0; } // seconds per mi/km (per meter for rowing)
+/* Altitude: thinner air slows you about 2% per 1,000 ft above 3,000 ft (about 6% at 6,000 ft). Used for runs only. */
 function altAdj(ft) { return 1 + Math.max(0, num(ft) - 3000) / 1000 * 0.02; }
-function runPaceAdj(r) { return runPace(r) / altAdj(r.ft); } // pace as if run near sea level
-function paceText(r) { const p = runPace(r); if (!p) return ''; return r.type === 'Bike' ? r1(num(r.dist) / (r.sec / 3600)) + ' ' + distUnit() + '/h' : fmtDur(p) + ' /' + distUnit(); }
+/* Treadmill incline: each 1% grade is about as much work as going 18% faster when walking, 4.5% when running (ACSM formulas). */
+function inclineAdj(r) { const g = act(r.type).incline ? Math.max(0, num(r.incline)) / 100 : 0; return 1 + g * (act(r.type).run ? 4.5 : 18); }
+function runPaceAdj(r) { return runPace(r) / (isRun(r) ? altAdj(r.ft) : 1) / inclineAdj(r); } // "flat, sea-level" pace
+function paceText(r) {
+  const p = runPace(r); if (!p) return '';
+  const a = act(r.type);
+  if (a.pace === 'speed') return r1(num(r.dist) / (r.sec / 3600)) + ' ' + distUnit() + '/h';
+  if (a.pace === 'row') return fmtDur(p * 500) + ' /500 m';
+  if (a.pace !== 'run') return '';
+  return fmtDur(p) + ' /' + distUnit() + (a.walk ? ' (' + r1(num(r.dist) / (r.sec / 3600)) + ' ' + distUnit() + '/h)' : '');
+}
+function adjPaceText(p, r) { return act(r.type).pace === 'row' ? fmtDur(p * 500) + ' /500 m' : fmtDur(p) + ' /' + distUnit(); }
 function allRuns() { return Object.keys(S.runs).sort().reverse().flatMap(d => S.runs[d].map(r => Object.assign({ d }, r))); }
+function bodyKg(k) {
+  const ks = Object.keys(S.body).filter(x => x <= k && num(S.body[x].weight) > 0).sort();
+  const w = ks.length ? num(S.body[ks[ks.length - 1]].weight) : (S.settings.units === 'kg' ? 122 : 270);
+  return S.settings.units === 'kg' ? w : w / 2.20462;
+}
+/* Calories estimate when Garmin's number isn't typed in. Walks and runs use the ACSM formulas (speed + incline), the rest use standard MET values. */
+function estKcal(r, k) {
+  const a = act(r.type), min = (r.sec || 0) / 60; if (!min) return 0;
+  const kg = bodyKg(k || r.d || todayKey());
+  if ((a.cat === 'walk' || a.run) && num(r.dist) > 0) {
+    const mPerMin = num(r.dist) * (distUnit() === 'mi' ? 1609.34 : 1000) / min, g = a.incline ? Math.max(0, num(r.incline)) / 100 : 0;
+    const vo2 = a.run ? 0.2 * mPerMin + 0.9 * mPerMin * g + 3.5 : 0.1 * mPerMin + 1.8 * mPerMin * g + 3.5;
+    return Math.round(vo2 * kg / 1000 * 5 * min);
+  }
+  let met = a.met || (a.cat === 'walk' ? 3.5 : a.run ? 9 : 6);
+  if (a.cat === 'bike' && num(r.dist) > 0) { const mph = num(r.dist) / (r.sec / 3600) * (distUnit() === 'km' ? 0.6214 : 1); met = mph < 10 ? 4 : mph < 12 ? 6.8 : mph < 14 ? 8 : 10; }
+  return Math.round(met * kg * min / 60);
+}
+function actKcal(r, k) { return num(r.kcal) || estKcal(r, k); }
 function runBests() {
-  const runs = allRuns().filter(r => /run/i.test(r.type) && num(r.dist) > 0 && r.sec > 0);
+  const runs = allRuns().filter(r => isRun(r) && num(r.dist) > 0 && r.sec > 0);
   if (!runs.length) return null;
   const fastest = runs.filter(r => num(r.dist) >= 1).sort((a, b) => runPace(a) - runPace(b))[0];
   const longest = runs.slice().sort((a, b) => num(b.dist) - num(a.dist))[0];
   return { fastest, longest };
 }
-function runLine(r) {
-  const bits = [num(r.dist) ? r1(num(r.dist)) + ' ' + distUnit() : '', r.sec ? fmtDur(r.sec) : '', paceText(r), r.avgHr ? '❤️ ' + r.avgHr + ' avg' : '', r.kcal ? r.kcal + ' cal' : '', r.place || num(r.ft) ? '⛰ ' + [r.place, num(r.ft) ? num(r.ft).toLocaleString() + ' ft' : ''].filter(Boolean).join(' ') : ''].filter(Boolean);
+function runLine(r, k) {
+  const a = act(r.type), est = !num(r.kcal) && estKcal(r, k);
+  const bits = [a.dist && num(r.dist) ? (a.unit ? Math.round(num(r.dist)).toLocaleString() : r1(num(r.dist))) + ' ' + actUnit(r.type) : '', r.sec ? fmtDur(r.sec) : '', paceText(r),
+    a.incline && num(r.incline) ? num(r.incline) + '% incline' : '', a.rounds && num(r.rounds) ? num(r.rounds) + ' rounds' : '',
+    r.avgHr ? '❤️ ' + r.avgHr + ' avg' : '', r.kcal ? r.kcal + ' cal' : est ? 'about ' + est + ' cal (estimate)' : '',
+    r.place || num(r.ft) ? '⛰ ' + [r.place, num(r.ft) ? num(r.ft).toLocaleString() + ' ft' : ''].filter(Boolean).join(' ') : ''].filter(Boolean);
   return bits.join(' · ');
 }
 function runsCard(k) {
   const list = S.runs[k] || [];
-  let h = `<div class="card" id="runsCard"><div class="row between"><h2 style="margin:0">🏃 Runs & cardio</h2><button class="ghost" data-act="runNew">＋ Log a run</button></div>`;
-  if (!list.length) h += `<div class="muted small">Type in the numbers from your Garmin watch after a run, walk or ride.</div>`;
-  h += list.map(r => `<div class="item" data-act="runEdit" data-id="${r.id}"><div class="grow"><div class="name">${esc(r.type)}</div><div class="muted small">${esc(runLine(r))}</div></div>${runBadge(k, r)}</div>`).join('');
+  let h = `<div class="card" id="runsCard"><div class="row between"><h2 style="margin:0">🏃 Runs & activities</h2><button class="ghost" data-act="runNew">＋ Log an activity</button></div>`;
+  if (!list.length) h += `<div class="muted small">Runs, walks, treadmill, hikes, bike rides, rowing and shadow boxing. Type in the numbers from your Garmin watch afterward.</div>`;
+  h += list.map(r => `<div class="item" data-act="runEdit" data-id="${r.id}"><div class="grow"><div class="name">${act(r.type).icon} ${esc(r.type)}</div><div class="muted small">${esc(runLine(r, k))}</div></div>${runBadge(k, r)}</div>`).join('');
   const all = allRuns();
-  if (all.length) h += `<div class="spacer"></div><button class="ghost" data-act="runHistory">📈 Run history and personal bests (${all.length})</button>`;
+  if (all.length) h += `<div class="spacer"></div><button class="ghost" data-act="runHistory">📈 History and personal bests (${all.length})</button>`;
   return h + '</div>';
 }
-function openRunForm(r) {
-  const isNew = !r; r = r || { type: 'Run' };
-  const f = (id, label, val, ph, mode) => `<div><label>${label}</label><input id="${id}" ${mode === 'text' ? 'type="text" inputmode="numeric"' : 'type="number" inputmode="decimal" step="any"'} value="${esc(val ?? '')}" placeholder="${esc(ph || '')}"></div>`;
-  openSheet(`<div class="sheethead"><h2 style="margin:0">${isNew ? 'Log a run' : 'Edit run'}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
-    <div class="muted small">Open the activity in the Garmin Connect app and copy the numbers. Only distance and time are needed. The rest is optional.</div>
-    <label>Type</label><select id="rnType">${RUN_TYPES.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
-    <label>Where did you run?</label><select id="rnPlace">
+function openActPicker() {
+  openSheet(`<div class="sheethead"><h2 style="margin:0">What did you do?</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="grid2">${RUN_TYPES.map(t => `<button class="big" data-act="actPick" data-t="${esc(t)}">${ACTS[t].icon} ${esc(t)}</button>`).join('')}</div>`);
+}
+function openRunForm(r, type) {
+  const isNew = !r; r = r || { type: type || 'Run' };
+  const f = (id, label, val, ph, mode) => `<div><label id="${id}L">${label}</label><input id="${id}" ${mode === 'text' ? 'type="text" inputmode="numeric"' : 'type="number" inputmode="decimal" step="any"'} value="${esc(val ?? '')}" placeholder="${esc(ph || '')}"></div>`;
+  const w = (cls, inner) => `<div class="${cls}">${inner}</div>`; // a field shown only for some activities
+  openSheet(`<div class="sheethead"><h2 style="margin:0" id="rnTitle">${isNew ? 'Log an activity' : 'Edit activity'}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="muted small">Open the activity in the Garmin Connect app and copy the numbers. Only time (and distance, if it has one) is needed. The rest is optional.</div>
+    <label>Type</label><select id="rnType">${RUN_TYPES.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}${RUN_TYPES.includes(r.type) ? '' : `<option selected>${esc(r.type)}</option>`}</select>
+    <label>Where were you?</label><select id="rnPlace">
       <option value="">Not set (counts as sea level)</option>
       ${(S.places || []).map((p, i) => `<option value="${i}" ${(isNew ? S.settings.lastPlace === p.name : r.place === p.name) ? 'selected' : ''}>${esc(p.name)} (${num(p.ft).toLocaleString()} ft)</option>`).join('')}
       <option value="new">＋ Add a new place…</option></select>
@@ -926,8 +981,10 @@ function openRunForm(r) {
     </div>
     <div class="muted small" id="rnAltNote" style="margin-top:4px"></div>
     <div class="grid2">
-      ${f('rnDist', 'Distance (' + distUnit() + ')', r.dist, 'e.g. 3.1')}
+      ${w('rnOnlyDist', f('rnDist', 'Distance', r.dist, 'e.g. 3.1'))}
       ${f('rnTime', 'Time (h:mm:ss or mm:ss)', r.sec ? fmtDur(r.sec) : '', 'e.g. 32:15', 'text')}
+      ${w('rnOnlyIncl', f('rnIncl', 'Incline (%)', r.incline, 'e.g. 12'))}
+      ${w('rnOnlyRounds', f('rnRounds', 'Rounds', r.rounds, 'e.g. 6'))}
     </div>
     <div class="muted small" id="rnPace" style="margin-top:4px"></div>
     <h3 style="margin-top:12px">Heart & effort</h3>
@@ -936,27 +993,40 @@ function openRunForm(r) {
       ${f('rnKcal', 'Calories', r.kcal, 'kcal')}${f('rnTeA', 'Aerobic training effect', r.teA, '0.0–5.0')}
       ${f('rnTeAn', 'Anaerobic training effect', r.teAn, '0.0–5.0')}${f('rnVo2', 'VO2 max', r.vo2, 'e.g. 38')}
     </div>
-    <h3 style="margin-top:12px">Form & course</h3>
+    <div class="muted small" id="rnEst" style="margin-top:4px"></div>
+    <div id="rnMore"><h3 style="margin-top:12px" id="rnMoreH">Form & course</h3>
     <div class="grid2">
-      ${f('rnCad', 'Avg cadence', r.cad, 'steps/min')}${f('rnElev', 'Elevation gain (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.elev, '')}
-      ${f('rnStride', 'Avg stride length (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.stride, '')}${f('rnOsc', 'Vertical oscillation (cm)', r.osc, 'e.g. 9.5')}
-      ${f('rnGct', 'Ground contact time (ms)', r.gct, 'e.g. 260')}${f('rnVr', 'Vertical ratio (%)', r.vr, 'e.g. 8.2')}
-      ${f('rnFloors', 'Floors climbed', r.floors, '')}${f('rnRec', 'Recovery time (hours)', r.rec, '')}
-    </div>
+      ${w('rnOnlyCad', f('rnCad', 'Avg cadence', r.cad, 'steps/min'))}${w('rnOnlyOut', f('rnElev', 'Elevation gain (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.elev, ''))}
+      ${w('rnOnlyRun', f('rnStride', 'Avg stride length (' + (distUnit() === 'mi' ? 'ft' : 'm') + ')', r.stride, ''))}${w('rnOnlyRun', f('rnOsc', 'Vertical oscillation (cm)', r.osc, 'e.g. 9.5'))}
+      ${w('rnOnlyRun', f('rnGct', 'Ground contact time (ms)', r.gct, 'e.g. 260'))}${w('rnOnlyRun', f('rnVr', 'Vertical ratio (%)', r.vr, 'e.g. 8.2'))}
+      ${w('rnOnlyFoot', f('rnFloors', 'Floors climbed', r.floors, ''))}${f('rnRec', 'Recovery time (hours)', r.rec, '')}
+    </div></div>
     <label>Notes</label><textarea id="rnNotes" style="min-height:60px" placeholder="How did it feel? Weather, shoes, route…">${esc(r.notes || '')}</textarea>
-    <div class="spacer"></div><button class="primary big" data-act="runSave" data-id="${isNew ? '' : r.id}">${isNew ? 'Save run' : 'Save changes'}</button>
-    ${isNew ? '' : `<div class="spacer"></div><button class="danger big" data-act="runDel" data-id="${r.id}">Delete this run</button>`}`);
+    <div class="spacer"></div><button class="primary big" data-act="runSave" data-id="${isNew ? '' : r.id}">${isNew ? 'Save' : 'Save changes'}</button>
+    ${isNew ? '' : `<div class="spacer"></div><button class="danger big" data-act="runDel" data-id="${r.id}">Delete this activity</button>`}`);
+  const show = (cls, on) => document.querySelectorAll('#sheet .' + cls).forEach(e => e.classList.toggle('hidden', !on));
   const upd = () => {
-    const t = { type: $('#rnType').value, dist: num($('#rnDist').value), sec: parseDur($('#rnTime').value), ft: runPlaceFt() };
-    let txt = paceText(t) ? 'Pace: ' + paceText(t) : '';
-    if (txt && altAdj(t.ft) > 1 && t.type !== 'Bike') txt += ` (about ${fmtDur(runPaceAdj(t))} /${distUnit()} at sea level)`;
+    const ty = $('#rnType').value, a = act(ty);
+    const t = { type: ty, dist: num($('#rnDist').value), sec: parseDur($('#rnTime').value), ft: runPlaceFt(), incline: num($('#rnIncl').value) };
+    if (isNew) $('#rnTitle').textContent = a.icon + ' Log ' + (a.run ? 'a run' : ty.toLowerCase());
+    $('#rnDistL').textContent = 'Distance (' + actUnit(ty) + ')';
+    $('#rnDist').placeholder = a.unit ? 'e.g. 5000' : 'e.g. 3.1';
+    $('#rnCadL').textContent = 'Avg cadence (' + (a.cad || '') + ')';
+    show('rnOnlyDist', a.dist); show('rnOnlyIncl', a.incline); show('rnOnlyRounds', a.rounds);
+    show('rnOnlyCad', a.cad); show('rnOnlyOut', a.out); show('rnOnlyRun', a.run); show('rnOnlyFoot', a.run || a.walk);
+    $('#rnMoreH').textContent = a.run ? 'Form & course' : 'More details';
+    let txt = paceText(t) ? (a.pace === 'speed' ? 'Speed: ' : 'Pace: ') + paceText(t) : '';
+    if (txt && a.run && altAdj(t.ft) > 1) txt += ` (about ${fmtDur(runPaceAdj(t))} /${distUnit()} at sea level)`;
+    if (txt && a.incline && num(t.incline) > 0) txt += ` at ${num(t.incline)}% incline (the rating counts the incline as extra work)`;
     $('#rnPace').textContent = txt;
+    const est = estKcal(t, UI.date);
+    $('#rnEst').textContent = !$('#rnKcal').value && est ? `No calories from Garmin? The app will use an estimate: about ${est} calories (based on your time${a.dist ? ', distance' : ''}${a.incline ? ', incline' : ''} and body weight).` : '';
     $('#rnNewPlace').classList.toggle('hidden', $('#rnPlace').value !== 'new');
-    const ft = t.ft; $('#rnAltNote').textContent = ft > 3000 ? `⛰ At ${ft.toLocaleString()} ft the air is thinner, so your rating gives you about ${r0((altAdj(ft) - 1) * 100)}% credit on pace.` : ft ? 'Low altitude: no adjustment needed.' : '';
+    const ft = t.ft; $('#rnAltNote').textContent = !a.run ? '' : ft > 3000 ? `⛰ At ${ft.toLocaleString()} ft the air is thinner, so your rating gives you about ${r0((altAdj(ft) - 1) * 100)}% credit on pace.` : ft ? 'Low altitude: no adjustment needed.' : '';
   };
   if (!isNew && r.place && !(S.places || []).some(p => p.name === r.place)) { $('#rnPlace').value = 'new'; $('#rnPlName').value = r.place; $('#rnPlFt').value = r.ft || ''; }
-  ['rnDist', 'rnTime', 'rnType', 'rnPlace', 'rnPlFt'].forEach(id => $('#' + id).addEventListener('input', upd));
-  $('#rnPlace').addEventListener('change', upd); upd();
+  ['rnDist', 'rnTime', 'rnType', 'rnPlace', 'rnPlFt', 'rnIncl', 'rnKcal'].forEach(id => $('#' + id).addEventListener('input', upd));
+  $('#rnPlace').addEventListener('change', upd); $('#rnType').addEventListener('change', upd); upd();
 }
 function runPlaceFt() {
   const v = $('#rnPlace').value;
@@ -965,61 +1035,98 @@ function runPlaceFt() {
 }
 function openRunHistory() {
   const all = allRuns(), b = runBests();
-  const wk = (d) => weekStart(d);
-  const weeks = {}; for (const r of all) { const w = wk(r.d); (weeks[w] = weeks[w] || { n: 0, dist: 0, sec: 0 }); weeks[w].n++; weeks[w].dist += num(r.dist); weeks[w].sec += r.sec || 0; }
-  openSheet(`<div class="sheethead"><h2 style="margin:0">📈 Runs & cardio</h2><button class="ghost" data-act="closeSheet">Close</button></div>
-    ${b ? `<div class="card"><h3>🏆 Personal bests (runs)</h3>
-      ${b.fastest ? `<div class="small" style="margin-top:6px">Fastest pace (1+ ${distUnit()}): <b>${esc(paceText(b.fastest))}</b> on ${esc(niceDate(b.fastest.d, { month: 'short', day: 'numeric' }))}</div>` : ''}
-      <div class="small" style="margin-top:4px">Longest: <b>${r1(num(b.longest.dist))} ${distUnit()}</b> on ${esc(niceDate(b.longest.d, { month: 'short', day: 'numeric' }))}</div></div>` : ''}
-    <div class="card"><h3>By week</h3>${Object.keys(weeks).sort().reverse().slice(0, 8).map(w => `<div class="row between small" style="margin-top:4px"><span>Week of ${esc(niceDate(w, { month: 'short', day: 'numeric' }))}</span><span>${weeks[w].n}× · ${r1(weeks[w].dist)} ${distUnit()} · ${fmtDur(weeks[w].sec)}</span></div>`).join('')}</div>
-    <div class="card"><h3>All</h3>${all.slice(0, 40).map(r => `<div class="item" data-act="runGo" data-k="${r.d}"><div class="grow"><div class="name">${esc(r.type)} <span class="muted small">${esc(niceDate(r.d, { month: 'short', day: 'numeric' }))}</span></div><div class="muted small">${esc(runLine(r))}${r.vo2 ? ' · VO2 ' + r.vo2 : ''}</div></div></div>`).join('')}</div>`);
+  const weeks = {}; for (const r of all) { const w = weekStart(r.d); (weeks[w] = weeks[w] || { n: 0, sec: 0, kc: 0 }); weeks[w].n++; weeks[w].sec += r.sec || 0; weeks[w].kc += actKcal(r); }
+  // Personal bests for other activities: longest by distance (or by time when there's no distance)
+  const other = {};
+  for (const r of all) {
+    const a = act(r.type); if (a.run) continue;
+    const v = a.dist && num(r.dist) ? num(r.dist) : 0, cur = other[r.type];
+    if (!cur || (v ? v > num(cur.dist) : (r.sec || 0) > (cur.sec || 0))) other[r.type] = r;
+  }
+  const otherH = Object.keys(other).map(t => { const r = other[t], a = act(t); return `<div class="small" style="margin-top:4px">${a.icon} Longest ${esc(t.toLowerCase())}: <b>${a.dist && num(r.dist) ? (a.unit ? Math.round(num(r.dist)).toLocaleString() : r1(num(r.dist))) + ' ' + actUnit(t) : fmtDur(r.sec || 0)}</b> on ${esc(niceDate(r.d, { month: 'short', day: 'numeric' }))}</div>`; }).join('');
+  openSheet(`<div class="sheethead"><h2 style="margin:0">📈 Runs & activities</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    ${b || otherH ? `<div class="card"><h3>🏆 Personal bests</h3>
+      ${b && b.fastest ? `<div class="small" style="margin-top:6px">🏃 Fastest run pace (1+ ${distUnit()}): <b>${esc(paceText(b.fastest))}</b> on ${esc(niceDate(b.fastest.d, { month: 'short', day: 'numeric' }))}</div>` : ''}
+      ${b ? `<div class="small" style="margin-top:4px">🏃 Longest run: <b>${r1(num(b.longest.dist))} ${distUnit()}</b> on ${esc(niceDate(b.longest.d, { month: 'short', day: 'numeric' }))}</div>` : ''}${otherH}</div>` : ''}
+    <div class="card"><h3>By week</h3>${Object.keys(weeks).sort().reverse().slice(0, 8).map(w => `<div class="row between small" style="margin-top:4px"><span>Week of ${esc(niceDate(w, { month: 'short', day: 'numeric' }))}</span><span>${weeks[w].n}× · ${fmtDur(weeks[w].sec)}${weeks[w].kc ? ' · about ' + r0(weeks[w].kc) + ' cal' : ''}</span></div>`).join('')}</div>
+    <div class="card"><h3>All</h3>${all.slice(0, 40).map(r => `<div class="item" data-act="runGo" data-k="${r.d}"><div class="grow"><div class="name">${act(r.type).icon} ${esc(r.type)} <span class="muted small">${esc(niceDate(r.d, { month: 'short', day: 'numeric' }))}</span></div><div class="muted small">${esc(runLine(r))}${r.vo2 ? ' · VO2 ' + r.vo2 : ''}</div></div></div>`).join('')}</div>`);
 }
 
-/* Rate my run (0-100): pace and distance vs your recent runs, heart-rate effort, form, consistency */
+/* Rate my run / walk / ride… (0-100).
+   Runs: pace 25, distance 20, heart rate 20, running form 20, consistency 15.
+   Other activities with distance: pace 25, distance 20, heart rate 20, time moving 20, consistency 15.
+   Activities without distance (shadow boxing): time vs last sessions 25, calories 20, heart rate 20, time moving 20, consistency 15.
+   Each activity is only compared with the same kind (walks with walks, rides with rides), never with runs. */
 function rateRun(d, r) {
-  const sameType = (x) => (/run/i.test(r.type) ? /run/i.test(x.type) : x.type === r.type);
-  const prev = allRuns().filter(x => x.d < d && sameType(x) && num(x.dist) > 0 && x.sec > 0).slice(0, 5);
+  const a = act(r.type), noun = a.noun, nouns = noun === 'boxing session' ? 'sessions' : noun + 's';
+  const sameType = (x) => act(x.type).cat === a.cat;
+  const hasDist = a.dist && num(r.dist) > 0;
+  const prevAll = allRuns().filter(x => x.d < d && sameType(x) && x.id !== r.id);
+  const prev = prevAll.filter(x => num(x.dist) > 0 && x.sec > 0).slice(0, 5);
   const parts = [], tips = [], clamp = (v) => Math.max(0, Math.min(1, v));
-  const pace = runPaceAdj(r), adj = altAdj(r.ft) > 1 || prev.some(x => altAdj(x.ft) > 1);
-  const seaTxt = (p) => fmtDur(p) + ' /' + distUnit();
-  // Pace (25), adjusted for altitude so high and low runs compare fairly
-  if (prev.length && pace) {
-    const avgP = prev.reduce((a, x) => a + runPaceAdj(x), 0) / prev.length;
-    const slower = (pace - avgP) / avgP; // + = slower
-    parts.push({ l: 'Pace vs your last runs', max: 25, pts: Math.round(25 * clamp(1 - Math.max(0, slower) / 0.12)), t: adj ? `${paceText(r)}${altAdj(r.ft) > 1 ? ' at ' + num(r.ft).toLocaleString() + ' ft = ' + seaTxt(pace) + ' at sea level' : ''} vs ${seaTxt(avgP)} average (all adjusted for altitude)` : `${paceText(r)} vs ${fmtDur(avgP)} /${distUnit()} average` });
-    if (slower > 0.05) tips.push('Slower than usual. That is fine on an easy day. Keep at least one run a week a bit faster.');
-    if (slower < -0.03) tips.push('Faster than your recent runs. Nice! 🏃');
-  } else parts.push({ l: 'Pace vs your last runs', max: 25, pts: 18, t: pace ? `${paceText(r)} (first one, now your baseline)` : 'Add distance and time' });
-  // Distance (20)
-  if (prev.length && num(r.dist)) {
-    const avgD = prev.reduce((a, x) => a + num(x.dist), 0) / prev.length;
-    parts.push({ l: 'Distance vs your last runs', max: 20, pts: Math.round(20 * clamp(num(r.dist) / avgD / 0.9)), t: `${r1(num(r.dist))} vs ${r1(avgD)} ${distUnit()} average` });
-  } else parts.push({ l: 'Distance vs your last runs', max: 20, pts: num(r.dist) ? 15 : 0, t: num(r.dist) ? `${r1(num(r.dist))} ${distUnit()} (baseline)` : 'No distance' });
+  const pace = runPaceAdj(r), adj = a.run && (altAdj(r.ft) > 1 || prev.some(x => altAdj(x.ft) > 1));
+  const seaTxt = (p) => adjPaceText(p, r);
+  if (hasDist || a.dist && !a.rounds && a.cat !== 'other') {
+    // Pace (25), adjusted for altitude (runs) and treadmill incline, so sessions compare fairly
+    const inc = a.incline && (num(r.incline) > 0 || prev.some(x => num(x.incline) > 0));
+    if (prev.length && pace) {
+      const avgP = prev.reduce((s, x) => s + runPaceAdj(x), 0) / prev.length;
+      const slower = (pace - avgP) / avgP; // + = slower
+      const lab = a.pace === 'speed' ? 'Speed vs your last ' + nouns : 'Pace vs your last ' + nouns;
+      parts.push({ l: lab, max: 25, pts: Math.round(25 * clamp(1 - Math.max(0, slower) / 0.12)), t: adj ? `${paceText(r)}${altAdj(r.ft) > 1 ? ' at ' + num(r.ft).toLocaleString() + ' ft = ' + seaTxt(pace) + ' at sea level' : ''} vs ${seaTxt(avgP)} average (all adjusted for altitude)` : inc ? `${paceText(r)} at ${num(r.incline) || 0}% incline: ${Math.abs(r0((avgP / pace - 1) * 100))}% ${pace <= avgP ? 'more' : 'less'} work than your average (speed and incline both counted)` : a.pace === 'speed' ? `${paceText(r)} vs ${r1(3600 / avgP)} ${distUnit()}/h average` : `${paceText(r)} vs ${seaTxt(avgP)} average` });
+      if (slower > 0.05) tips.push(a.run ? 'Slower than usual. That is fine on an easy day. Keep at least one run a week a bit faster.' : a.incline ? 'Easier than usual. Next time add a little speed or 1–2% more incline.' : `Slower than your recent ${nouns}. That is fine on an easy day.`);
+      if (slower < -0.03) tips.push(a.run ? 'Faster than your recent runs. Nice! 🏃' : `Harder work than your recent ${nouns}. Nice! 💪`);
+    } else parts.push({ l: (a.pace === 'speed' ? 'Speed' : 'Pace') + ' vs your last ' + nouns, max: 25, pts: 18, t: pace ? `${paceText(r)} (first one, now your baseline)` : 'Add distance and time' });
+    // Distance (20)
+    const du = (v) => (a.unit ? Math.round(v).toLocaleString() : r1(v)) + ' ' + actUnit(r.type);
+    if (prev.length && num(r.dist)) {
+      const avgD = prev.reduce((s, x) => s + num(x.dist), 0) / prev.length;
+      parts.push({ l: 'Distance vs your last ' + nouns, max: 20, pts: Math.round(20 * clamp(num(r.dist) / avgD / 0.9)), t: `${du(num(r.dist))} vs ${du(avgD)} average` });
+    } else parts.push({ l: 'Distance vs your last ' + nouns, max: 20, pts: num(r.dist) ? 15 : 0, t: num(r.dist) ? `${du(num(r.dist))} (baseline)` : 'No distance' });
+  } else {
+    // No distance: time vs your last sessions (25) and calories (20)
+    const pt = prevAll.filter(x => x.sec > 0).slice(0, 5);
+    if (pt.length && r.sec) {
+      const avgT = pt.reduce((s, x) => s + x.sec, 0) / pt.length;
+      parts.push({ l: 'Time vs your last ' + nouns, max: 25, pts: Math.round(25 * clamp(r.sec / avgT / 0.9)), t: `${fmtDur(r.sec)} vs ${fmtDur(avgT)} average` });
+    } else parts.push({ l: 'Time vs your last ' + nouns, max: 25, pts: r.sec ? 18 : 0, t: r.sec ? `${fmtDur(r.sec)} (first one, now your baseline)` : 'Add the time' });
+    const kc = actKcal(r, d), perMin = r.sec ? kc / (r.sec / 60) : 0;
+    parts.push({ l: 'Calories burned', max: 20, pts: Math.round(20 * clamp(perMin / 8)), t: kc ? `${r0(kc)} calories${num(r.kcal) ? '' : ' (estimate)'}, about ${r1(perMin)} a minute` : 'Add the time or calories' });
+    if (a.rounds && perMin && perMin < 6) tips.push('Keep your hands up and feet moving the whole round. Short, fast combos raise the burn.');
+  }
   // Heart-rate effort (20): % of your highest heart rate seen
   const maxSeen = Math.max(0, ...allRuns().map(x => num(x.maxHr))) || 185;
   if (num(r.avgHr)) {
     const pct = num(r.avgHr) / maxSeen;
     const hi = num(r.ft) > 4000 ? 0.92 : 0.88; // heart works harder up high
-    const pts = pct >= 0.65 && pct <= hi ? 20 : pct > hi ? 14 : pct >= 0.55 ? 12 : 8;
+    const lo = a.run ? 0.65 : 0.6;
+    const pts = pct >= lo && pct <= hi ? 20 : pct > hi ? 14 : pct >= 0.5 ? 12 : 8;
     parts.push({ l: 'Heart-rate effort', max: 20, pts, t: `Average ${r.avgHr} bpm, about ${r0(pct * 100)}% of your highest (${maxSeen})` });
-    if (pct > hi) tips.push('Very hard effort. Mix in easy runs where you could still talk in full sentences.');
-    if (pct < 0.6) tips.push('Very easy effort. Good for recovery. Push a little more on your next run.');
+    if (pct > hi) tips.push(a.run ? 'Very hard effort. Mix in easy runs where you could still talk in full sentences.' : 'Very hard effort. Mix in easier sessions too.');
+    if (pct < 0.55) tips.push(a.walk ? 'Very easy effort. Walk a bit faster or add incline or hills to burn more.' : `Very easy effort. Good for recovery. Push a little more next time.`);
   } else parts.push({ l: 'Heart-rate effort', max: 20, pts: 10, t: 'Add average heart rate from Garmin' });
-  // Form (20): cadence, vertical oscillation, ground contact
-  let form = 0, ft = [];
-  if (num(r.cad)) { const c = num(r.cad); form += c >= 165 ? 8 : c >= 155 ? 6 : 3; ft.push(`cadence ${c}`); if (c < 155) tips.push(`Cadence ${c} is low. Shorter, quicker steps (about 160–170 per minute) are easier on your knees.`); } else form += 4;
-  if (num(r.osc)) { const o = num(r.osc); form += o <= 9 ? 4 : o <= 11 ? 3 : 1; ft.push(`bounce ${o} cm`); if (o > 11) tips.push('Lots of up-and-down bounce. Think "run quiet": land under your hips and push back, not up.'); } else form += 2;
-  if (num(r.vr)) { const v = num(r.vr); form += v <= 8 ? 4 : v <= 10 ? 3 : 1; ft.push(`vertical ratio ${v}%`); if (v > 10) tips.push(`Vertical ratio ${v}% is high: a lot of bounce for each step. Lower is more efficient (under 8% is great).`); } else form += 2;
-  if (num(r.gct)) { const g = num(r.gct); form += g <= 260 ? 4 : g <= 300 ? 3 : 1; ft.push(`ground contact ${g} ms`); if (g > 300) tips.push(`Ground contact ${g} ms is long. Quicker, lighter steps help (under 260 ms is great).`); } else form += 2;
-  parts.push({ l: 'Running form', max: 20, pts: Math.min(20, form), t: ft.length ? ft.join(', ') : 'Add cadence, vertical oscillation, vertical ratio and ground contact time from Garmin' });
+  if (a.run) {
+    // Form (20): cadence, vertical oscillation, ground contact
+    let form = 0; const ft = [];
+    if (num(r.cad)) { const c = num(r.cad); form += c >= 165 ? 8 : c >= 155 ? 6 : 3; ft.push(`cadence ${c}`); if (c < 155) tips.push(`Cadence ${c} is low. Shorter, quicker steps (about 160–170 per minute) are easier on your knees.`); } else form += 4;
+    if (num(r.osc)) { const o = num(r.osc); form += o <= 9 ? 4 : o <= 11 ? 3 : 1; ft.push(`bounce ${o} cm`); if (o > 11) tips.push('Lots of up-and-down bounce. Think "run quiet": land under your hips and push back, not up.'); } else form += 2;
+    if (num(r.vr)) { const v = num(r.vr); form += v <= 8 ? 4 : v <= 10 ? 3 : 1; ft.push(`vertical ratio ${v}%`); if (v > 10) tips.push(`Vertical ratio ${v}% is high: a lot of bounce for each step. Lower is more efficient (under 8% is great).`); } else form += 2;
+    if (num(r.gct)) { const g = num(r.gct); form += g <= 260 ? 4 : g <= 300 ? 3 : 1; ft.push(`ground contact ${g} ms`); if (g > 300) tips.push(`Ground contact ${g} ms is long. Quicker, lighter steps help (under 260 ms is great).`); } else form += 2;
+    parts.push({ l: 'Running form', max: 20, pts: Math.min(20, form), t: ft.length ? ft.join(', ') : 'Add cadence, vertical oscillation, vertical ratio and ground contact time from Garmin' });
+  } else {
+    // Time moving (20): 30+ minutes gets full points
+    const m = (r.sec || 0) / 60;
+    parts.push({ l: 'Time moving (30+ minutes)', max: 20, pts: Math.round(20 * clamp(m / 30)), t: r.sec ? `${r0(m)} minutes` : 'Add the time' });
+    if (m && m < 20) tips.push('Try for at least 30 minutes. Longer easy sessions burn more fat.');
+  }
   // Consistency (15): cardio sessions in the last 7 days
   const from = addDays(d, -6);
-  const n7 = Object.keys(S.runs).filter(x => x >= from && x <= d).reduce((a, x) => a + S.runs[x].length, 0);
+  const n7 = Object.keys(S.runs).filter(x => x >= from && x <= d).reduce((s, x) => s + S.runs[x].length, 0);
   parts.push({ l: 'Consistency (last 7 days)', max: 15, pts: n7 >= 3 ? 15 : n7 === 2 ? 10 : 5, t: `${n7} cardio session${n7 === 1 ? '' : 's'}` });
   if (n7 < 3) tips.push('Aim for 3 cardio sessions a week to burn more fat while you lift.');
-  const score = parts.reduce((a, p) => a + p.pts, 0);
+  const score = parts.reduce((s, p) => s + p.pts, 0);
   const grade = score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : 'D';
-  if (!tips.length) tips.push('Solid run. Keep it up! 💪');
+  if (!tips.length) tips.push(`Solid ${noun}. Keep it up! 💪`);
   return { score, grade, parts, tips };
 }
 function runBadge(d, r) {
@@ -1027,13 +1134,13 @@ function runBadge(d, r) {
   return `<button class="pill" data-act="runRate" data-id="${r.id}" style="min-height:28px;padding:2px 8px;border:1px solid ${c};color:${c}">${x.grade} ${x.score}</button>`;
 }
 function openRunRate(r) {
-  const x = rateRun(UI.date, r);
-  openSheet(`<div class="sheethead"><h2 style="margin:0">⭐ Rate my run</h2><button class="ghost" data-act="closeSheet">Close</button></div>
-    <div class="card"><div class="row between"><h2 style="margin:0">${x.grade} · ${esc(r.type)}</h2><div class="bigcal">${x.score}<span class="muted small">/100</span></div></div>
-    <div class="muted small">${esc(runLine(r))}</div>
+  const x = rateRun(UI.date, r), a = act(r.type);
+  openSheet(`<div class="sheethead"><h2 style="margin:0">⭐ Rate my ${esc(a.noun === 'boxing session' ? 'session' : a.noun)}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="card"><div class="row between"><h2 style="margin:0">${x.grade} · ${a.icon} ${esc(r.type)}</h2><div class="bigcal">${x.score}<span class="muted small">/100</span></div></div>
+    <div class="muted small">${esc(runLine(r, UI.date))}</div>
     ${x.parts.map(p => `<div style="margin-top:8px"><div class="row between small"><span>${p.l}</span><span class="muted">${p.pts}/${p.max}</span></div><div class="bar"><i style="width:${p.pts / p.max * 100}%"></i></div><div class="muted small">${esc(p.t)}</div></div>`).join('')}</div>
     <div class="card"><h3>Tips</h3>${x.tips.map(t => `<div class="small" style="margin-top:6px">• ${esc(t)}</div>`).join('')}</div>
-    <button class="big" data-act="runEdit" data-id="${r.id}">✏️ Edit this run</button>`);
+    <button class="big" data-act="runEdit" data-id="${r.id}">✏️ Edit this ${esc(a.noun === 'boxing session' ? 'session' : a.noun)}</button>`);
 }
 
 function renderWorkout() {
@@ -1648,10 +1755,20 @@ function renderWeek() {
   } else tips.push('No food logged this week yet.');
   tips.push(`${W.workouts.length >= 4 ? '✅' : '🏋️'} <b>${W.workouts.length}</b> workout${W.workouts.length === 1 ? '' : 's'} this week.`);
   if (W.runs && W.runs.length) {
-    const dist = W.runs.reduce((a, r) => a + num(r.dist), 0), sec = W.runs.reduce((a, r) => a + (r.sec || 0), 0), kc = W.runs.reduce((a, r) => a + num(r.kcal), 0);
-    const rr = W.runs.filter(r => /run/i.test(r.type) && num(r.dist) > 0 && r.sec > 0);
-    const pace = rr.length ? rr.reduce((a, r) => a + r.sec, 0) / rr.reduce((a, r) => a + num(r.dist), 0) : 0;
-    tips.push(`🏃 <b>${W.runs.length}</b> run${W.runs.length === 1 ? '' : 's'} / cardio: ${r1(dist)} ${distUnit()} in ${fmtDur(sec)}${pace ? `, average run pace ${fmtDur(pace)} /${distUnit()}` : ''}${kc ? `, about ${r0(kc)} calories burned` : ''}.`);
+    // One line per kind of activity, so walks never mix into run pace
+    const groups = [['run', '🏃', 'Run', 'Runs'], ['walk', '🚶', 'Walk', 'Walks'], ['hike', '🥾', 'Hike', 'Hikes'], ['bike', '🚴', 'Bike ride', 'Bike rides'], ['ibike', '🚴', 'Indoor bike ride', 'Indoor bike rides'], ['row', '🚣', 'Row', 'Rows'], ['box', '🥊', 'Shadow boxing session', 'Shadow boxing sessions'], ['other', '❤️', 'Other cardio session', 'Other cardio sessions']];
+    let totSec = 0, totKc = 0;
+    for (const [cat, ic, one, many] of groups) {
+      const L = W.runs.filter(r => act(r.type).cat === cat); if (!L.length) continue;
+      const a = act(L[0].type), dist = L.reduce((s, r) => s + num(r.dist), 0), sec = L.reduce((s, r) => s + (r.sec || 0), 0), kc = L.reduce((s, r) => s + actKcal(r), 0);
+      totSec += sec; totKc += kc;
+      const rr = L.filter(r => num(r.dist) > 0 && r.sec > 0);
+      const pace = cat === 'run' && rr.length ? rr.reduce((s, r) => s + r.sec, 0) / rr.reduce((s, r) => s + num(r.dist), 0) : 0;
+      const dTxt = dist ? (a.unit ? Math.round(dist).toLocaleString() : r1(dist)) + ' ' + actUnit(L[0].type) + ' in ' : '';
+      const inc = L.filter(r => num(r.incline) > 0);
+      tips.push(`${ic} <b>${L.length}</b> ${esc(L.length === 1 ? one.toLowerCase() : many.toLowerCase())}: ${dTxt}${fmtDur(sec)}${pace ? `, average run pace ${fmtDur(pace)} /${distUnit()}` : ''}${inc.length ? `, average incline ${r1(inc.reduce((s, r) => s + num(r.incline), 0) / inc.length)}%` : ''}${kc ? `, about ${r0(kc)} calories burned` : ''}.`);
+    }
+    if (W.runs.length > 1) tips.push(`❤️ Cardio total: <b>${W.runs.length}</b> sessions, ${fmtDur(totSec)}${totKc ? `, about ${r0(totKc)} calories` : ''}.`);
   }
   if (W.wAvg != null && P.wAvg != null) {
     const d = W.wAvg - P.wAvg, pct = d / P.wAvg * 100;
@@ -1703,7 +1820,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-06 runs-altitude';
+const APP_VERSION = '2026-12-07 activities';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -2383,14 +2500,16 @@ const actions = {
     save(); openRoutine(+el.dataset.i, false); toast('Pull-ups and chin-ups will use TRX rows');
   },
   pullUndo: (el) => { for (const n of Object.keys(S.swaps || {})) if (trxFor(n)) delete S.swaps[n]; save(); openRoutine(+el.dataset.i, false); },
-  runNew: () => openRunForm(null),
+  runNew: () => openActPicker(),
+  actPick: (el) => openRunForm(null, el.dataset.t),
   runEdit: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunForm(r); },
   runHistory: () => openRunHistory(),
   runRate: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunRate(r); },
   runGo: (el) => { closeSheet(); UI.date = el.dataset.k; UI.tab = 'workout'; render(); window.scrollTo(0, 0); },
   runSave: (el) => {
     const v = (id) => { const x = $('#' + id).value.trim(); return x === '' ? null : num(x); };
-    const r = { type: $('#rnType').value, dist: v('rnDist'), sec: parseDur($('#rnTime').value), avgHr: v('rnAvgHr'), maxHr: v('rnMaxHr'), kcal: v('rnKcal'), teA: v('rnTeA'), teAn: v('rnTeAn'), vo2: v('rnVo2'), cad: v('rnCad'), elev: v('rnElev'), stride: v('rnStride'), osc: v('rnOsc'), gct: v('rnGct'), vr: v('rnVr'), floors: v('rnFloors'), rec: v('rnRec'), notes: $('#rnNotes').value.trim() };
+    const r = { type: $('#rnType').value, dist: v('rnDist'), sec: parseDur($('#rnTime').value), avgHr: v('rnAvgHr'), maxHr: v('rnMaxHr'), kcal: v('rnKcal'), teA: v('rnTeA'), teAn: v('rnTeAn'), vo2: v('rnVo2'), cad: v('rnCad'), elev: v('rnElev'), stride: v('rnStride'), osc: v('rnOsc'), gct: v('rnGct'), vr: v('rnVr'), floors: v('rnFloors'), rec: v('rnRec'), incline: v('rnIncl'), rounds: v('rnRounds'), notes: $('#rnNotes').value.trim() };
+    const a = act(r.type); if (!a.dist) r.dist = null; if (!a.incline) r.incline = null; if (!a.rounds) r.rounds = null;
     const pv = $('#rnPlace').value;
     if (pv === 'new') {
       const name = $('#rnPlName').value.trim(), ft = num($('#rnPlFt').value);
@@ -2401,16 +2520,16 @@ const actions = {
     } else if (pv === '') { r.place = ''; r.ft = 0; }
     else { const p = S.places[+pv]; r.place = p.name; r.ft = num(p.ft); }
     S.settings.lastPlace = r.place;
-    if (!r.dist && !r.sec) { toast('Type at least the distance or the time'); return; }
+    if (!r.dist && !r.sec) { toast(a.dist ? 'Type at least the distance or the time' : 'Type the time'); return; }
     const k = UI.date; S.runs[k] = S.runs[k] || [];
     const old = el.dataset.id && S.runs[k].find(x => x.id === el.dataset.id);
     if (old) Object.assign(old, r); else S.runs[k].push(Object.assign({ id: uid() }, r));
-    const b = runBests(); const isBest = !old && b && b.fastest && b.fastest.d === k && runPace(b.fastest) === runPace(r) && allRuns().filter(x => /run/i.test(x.type) && num(x.dist) >= 1).length > 1;
-    save(); render(); toast(isBest ? '🏆 New fastest pace!' : 'Run saved');
+    const b = runBests(); const isBest = !old && a.run && b && b.fastest && b.fastest.d === k && runPace(b.fastest) === runPace(r) && allRuns().filter(x => isRun(x) && num(x.dist) >= 1).length > 1;
+    save(); render(); toast(isBest ? '🏆 New fastest pace!' : a.run ? 'Run saved' : 'Saved');
     openRunRate(old || S.runs[k][S.runs[k].length - 1]);
   },
   runDel: (el) => {
-    if (!confirm('Delete this run?')) return;
+    if (!confirm('Delete this activity?')) return;
     const k = UI.date; S.runs[k] = (S.runs[k] || []).filter(x => x.id !== el.dataset.id); if (!S.runs[k].length) Reflect.deleteProperty(S.runs, k);
     save(); closeSheet(); render();
   },
@@ -2718,7 +2837,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun };
+window.__bigoh = { get S() { return S; }, UI, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>

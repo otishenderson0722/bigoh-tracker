@@ -499,8 +499,10 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
 
   // 18i. Runs & cardio with Garmin numbers, and Rate my run
   await page.evaluate(() => { const B = window.__bigoh; B.S.runs = { '2001-06-01': [{ id: 'p1', type: 'Run', dist: 3, sec: 1800, avgHr: 150, maxHr: 175 }] }; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.UI.tab = 'workout'; B.render(); });
-  check('Workout tab has Runs & cardio', await page.isVisible('#runsCard >> text=Log a run'));
+  check('Workout tab has Runs & activities', await page.isVisible('#runsCard >> text=Log an activity'));
   await page.click('[data-act=runNew]');
+  check('Log an activity offers walking, treadmill walk, biking, hiking, rowing and shadow boxing', (await Promise.all(['Run', 'Walk', 'Treadmill walk', 'Bike', 'Hike', 'Rowing', 'Shadow boxing'].map(t => page.isVisible(`[data-act=actPick][data-t="${t}"]`)))).every(Boolean));
+  await page.click('[data-act=actPick][data-t="Run"]');
   await page.fill('#rnDist', '3.1'); await page.fill('#rnTime', '29:27'); await page.dispatchEvent('#rnTime', 'input');
   check('Pace is worked out as you type (9:30 /mi)', (await page.textContent('#rnPace')).includes('9:30'), await page.textContent('#rnPace'));
   await page.fill('#rnAvgHr', '148'); await page.fill('#rnMaxHr', '171'); await page.fill('#rnCad', '162'); await page.fill('#rnOsc', '9.2'); await page.fill('#rnVr', '7.9'); await page.fill('#rnGct', '255'); await page.fill('#rnFloors', '4'); await page.fill('#rnKcal', '410');
@@ -514,7 +516,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   // 18j. Altitude: places are saved on the phone, picked per run, and the rating adjusts pace
   check('No place is picked by default', rn.r.place === '' && rn.r.ft === 0, rn.r);
   await page.evaluate(() => { const B = window.__bigoh; B.S.places = []; B.S.settings.lastPlace = ''; });
-  await page.click('[data-act=runNew]');
+  await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Run"]');
   await page.selectOption('#rnPlace', 'new');
   check('"Add a new place" shows name and altitude boxes', await page.isVisible('#rnPlName'));
   await page.fill('#rnPlName', 'Up high'); await page.fill('#rnPlFt', '6000'); await page.dispatchEvent('#rnPlFt', 'input');
@@ -528,9 +530,36 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   const lowR = await page.evaluate(() => { const B = window.__bigoh; const r = { type: 'Run', dist: 3, sec: 1908, place: 'Low', ft: 1250 }; return B.rateRun(B.UI.date, r).parts.find(q => /Pace/.test(q.l)); });
   check('The same time at low altitude is marked down', lowR.pts < pacePart.pts, lowR);
   await page.click('[data-act=closeSheet]');
-  await page.click('[data-act=runNew]');
+  await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Run"]');
   check('Next run starts on the last place used', (await page.$eval('#rnPlace', e => e.options[e.selectedIndex].text)).startsWith('Up high'));
   await page.click('[data-act=closeSheet]');
+  // 18k. Walks, treadmill walks, bikes, rowing, shadow boxing: own fields, own comparisons, never in run pace
+  await page.evaluate(() => { const B = window.__bigoh; B.S.runs = { '2001-06-01': [{ id: 'p1', type: 'Run', dist: 3, sec: 1800 }, { id: 'p2', type: 'Treadmill walk', dist: 2, sec: 2400, incline: 5 }] }; B.render(); });
+  await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Treadmill walk"]');
+  check('Treadmill walk shows incline and hides running form', await page.isVisible('#rnIncl') && !(await page.isVisible('#rnOsc')) && !(await page.isVisible('#rnGct')));
+  await page.fill('#rnDist', '2'); await page.fill('#rnTime', '40:00'); await page.fill('#rnIncl', '12'); await page.dispatchEvent('#rnIncl', 'input');
+  check('Treadmill walk pace shows mph and the incline credit', /3 mi\/h/.test(await page.textContent('#rnPace')) && /12% incline/.test(await page.textContent('#rnPace')), await page.textContent('#rnPace'));
+  check('Calories estimate shows when Garmin calories are blank', /about \d+ calories/.test(await page.textContent('#rnEst')), await page.textContent('#rnEst'));
+  await page.click('[data-act=runSave]');
+  check('Saving a walk shows Rate my walk', await page.isVisible('#sheet >> text=Rate my walk'));
+  const twk = await page.evaluate(() => { const B = window.__bigoh; const L = B.S.runs[B.UI.date]; const r = L[L.length - 1]; return { r, x: B.rateRun(B.UI.date, r) }; });
+  check('Treadmill walk keeps incline and is compared with walks, not runs', twk.r.incline === 12 && twk.r.type === 'Treadmill walk' && /walks/.test(twk.x.parts[0].l) && /incline/.test(twk.x.parts[0].t) && !twk.x.parts.some(p => /Running form/.test(p.l)), twk.x.parts[0]);
+  check('Steeper treadmill walk at the same speed scores full pace points', twk.x.parts[0].pts === 25, twk.x.parts[0]);
+  await page.click('[data-act=closeSheet]');
+  await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Shadow boxing"]');
+  check('Shadow boxing hides distance and shows rounds', !(await page.isVisible('#rnDist')) && await page.isVisible('#rnRounds'));
+  await page.fill('#rnTime', '30:00'); await page.fill('#rnRounds', '8'); await page.click('[data-act=runSave]');
+  const bx = await page.evaluate(() => { const B = window.__bigoh; const L = B.S.runs[B.UI.date]; const r = L[L.length - 1]; return { r, x: B.rateRun(B.UI.date, r), k: B.estKcal(r, B.UI.date) }; });
+  check('Shadow boxing saves time and rounds, rated on time and calories', bx.r.rounds === 8 && bx.r.sec === 1800 && bx.r.dist === null && bx.x.parts.some(p => /Calories/.test(p.l)) && bx.k > 200, bx);
+  await page.click('[data-act=closeSheet]');
+  await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Rowing"]');
+  check('Rowing asks for distance in meters', /\(m\)/.test(await page.textContent('#rnDistL')));
+  await page.fill('#rnDist', '2000'); await page.fill('#rnTime', '9:00'); await page.dispatchEvent('#rnTime', 'input');
+  check('Rowing pace is per 500 m (2:15)', /2:15 \/500 m/.test(await page.textContent('#rnPace')), await page.textContent('#rnPace'));
+  await page.click('[data-act=closeSheet]');
+  const wk2 = await page.evaluate(() => { const B = window.__bigoh; B.UI.tab = 'week'; B.UI.weekOf = B.weekStart(B.UI.date); B.render(); return document.body.innerText; });
+  check('Week summary lists walks and boxing separately from runs', /1 walk:/.test(wk2) && /shadow boxing session/.test(wk2) && !/average run pace/.test(wk2), wk2.slice(0, 600));
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.tab = 'workout'; B.render(); });
   await page.evaluate(() => { const B = window.__bigoh; B.S.runs = {}; B.S.places = []; B.S.settings.lastPlace = ''; B.render(); });
 
   // 19. Reminder files are served
