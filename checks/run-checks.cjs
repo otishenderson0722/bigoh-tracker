@@ -503,7 +503,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=runNew]');
   check('Log an activity offers walking, treadmill walk, biking, hiking, rowing and shadow boxing', (await Promise.all(['Run', 'Walk', 'Treadmill walk', 'Bike', 'Hike', 'Rowing', 'Shadow boxing'].map(t => page.isVisible(`[data-act=actPick][data-t="${t}"]`)))).every(Boolean));
   await page.click('[data-act=actPick][data-t="Run"]');
-  await page.fill('#rnDist', '3.1'); await page.fill('#rnTime', '29:27'); await page.dispatchEvent('#rnTime', 'input');
+  await page.fill('#rnDist', '3.1'); await page.fill('#rnM', '29'); await page.fill('#rnS', '27'); await page.dispatchEvent('#rnS', 'input');
   check('Pace is worked out as you type (9:30 /mi)', (await page.textContent('#rnPace')).includes('9:30'), await page.textContent('#rnPace'));
   await page.fill('#rnAvgHr', '148'); await page.fill('#rnMaxHr', '171'); await page.fill('#rnCad', '162'); await page.fill('#rnOsc', '9.2'); await page.fill('#rnVr', '7.9'); await page.fill('#rnGct', '255'); await page.fill('#rnFloors', '4'); await page.fill('#rnKcal', '410');
   await page.click('[data-act=runSave]');
@@ -513,6 +513,23 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('A faster, longer run with good form rates A or B', /A|B/.test(rn.x.grade), rn.x);
   await page.click('[data-act=closeSheet]');
   check('Run shows on the Workout tab with its grade', await page.isVisible('#runsCard [data-act=runRate]'));
+  // 18i-2. Time is typed in separate hours / minutes / seconds number boxes, and a saved time can be fixed
+  const tb = await page.$$eval('#rnH, #rnM, #rnS', els => els.map(e => e.type + '/' + e.inputMode));
+  check('Time boxes are not on screen after closing the form', tb.length === 0, tb);
+  await page.click('#runsCard [data-act=runEdit]');
+  const tb2 = await page.evaluate(() => ['rnH', 'rnM', 'rnS'].map(id => { const e = document.getElementById(id); return e ? e.type + '/' + e.inputMode + '/' + e.value : 'missing'; }));
+  check('Editing a saved run shows its time split into hours, minutes, seconds number boxes', tb2[0] === 'number/numeric/' && tb2[1] === 'number/numeric/29' && tb2[2] === 'number/numeric/27', tb2);
+  await page.click('[data-act=rnTimeClear]');
+  check('Clear button empties the time boxes', (await page.$eval('#rnM', e => e.value)) === '' && (await page.$eval('#rnS', e => e.value)) === '');
+  await page.fill('#rnH', '1'); await page.fill('#rnM', '5'); await page.fill('#rnS', '30'); await page.dispatchEvent('#rnS', 'input');
+  await page.click('[data-act=runSave]');
+  const fixed = await page.evaluate(() => { const B = window.__bigoh; const L = B.S.runs[B.UI.date]; return { n: L.length, sec: L[0].sec }; });
+  check('Fixing the time on a saved run changes it (1 h 5 min 30 s) without adding a new one', fixed.n === 1 && fixed.sec === 3930, fixed);
+  await page.evaluate(() => { const c = document.querySelector('#sheet [data-act=closeSheet]'); if (c) c.click(); });
+  await page.click('#runsCard [data-act=runEdit]'); await page.fill('#rnH', ''); await page.fill('#rnM', '75'); await page.fill('#rnS', ''); await page.click('[data-act=runSave]');
+  check('Minutes over 59 are fine (75 minutes saves as 1:15:00)', await page.evaluate(() => { const B = window.__bigoh; return B.S.runs[B.UI.date][0].sec; }) === 4500);
+  await page.evaluate(() => { const B = window.__bigoh; B.S.runs[B.UI.date][0].sec = 1767; B.render(); });
+  await page.evaluate(() => { const c = document.querySelector('#sheet [data-act=closeSheet]'); if (c) c.click(); });
   // 18j. Altitude: places are saved on the phone, picked per run, and the rating adjusts pace
   check('No place is picked by default', rn.r.place === '' && rn.r.ft === 0, rn.r);
   await page.evaluate(() => { const B = window.__bigoh; B.S.places = []; B.S.settings.lastPlace = ''; });
@@ -520,7 +537,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.selectOption('#rnPlace', 'new');
   check('"Add a new place" shows name and altitude boxes', await page.isVisible('#rnPlName'));
   await page.fill('#rnPlName', 'Up high'); await page.fill('#rnPlFt', '6000'); await page.dispatchEvent('#rnPlFt', 'input');
-  await page.fill('#rnDist', '3'); await page.fill('#rnTime', '31:48'); await page.dispatchEvent('#rnTime', 'input');
+  await page.fill('#rnDist', '3'); await page.fill('#rnM', '31'); await page.fill('#rnS', '48'); await page.dispatchEvent('#rnS', 'input');
   check('Form shows the sea-level pace up high', /sea level/.test(await page.textContent('#rnPace')) && /6%/.test(await page.textContent('#rnAltNote')), await page.textContent('#rnPace'));
   await page.click('[data-act=runSave]');
   const alt = await page.evaluate(() => { const B = window.__bigoh; const L = B.S.runs[B.UI.date]; const r = L[L.length - 1]; return { r, places: B.S.places, last: B.S.settings.lastPlace, x: B.rateRun(B.UI.date, r) }; });
@@ -537,7 +554,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.evaluate(() => { const B = window.__bigoh; B.S.runs = { '2001-06-01': [{ id: 'p1', type: 'Run', dist: 3, sec: 1800 }, { id: 'p2', type: 'Treadmill walk', dist: 2, sec: 2400, incline: 5 }] }; B.render(); });
   await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Treadmill walk"]');
   check('Treadmill walk shows incline and hides running form', await page.isVisible('#rnIncl') && !(await page.isVisible('#rnOsc')) && !(await page.isVisible('#rnGct')));
-  await page.fill('#rnDist', '2'); await page.fill('#rnTime', '40:00'); await page.fill('#rnIncl', '12'); await page.dispatchEvent('#rnIncl', 'input');
+  await page.fill('#rnDist', '2'); await page.fill('#rnM', '40'); await page.fill('#rnIncl', '12'); await page.dispatchEvent('#rnIncl', 'input');
   check('Treadmill walk pace shows mph and the incline credit', /3 mi\/h/.test(await page.textContent('#rnPace')) && /12% incline/.test(await page.textContent('#rnPace')), await page.textContent('#rnPace'));
   check('Calories estimate shows when Garmin calories are blank', /about \d+ calories/.test(await page.textContent('#rnEst')), await page.textContent('#rnEst'));
   await page.click('[data-act=runSave]');
@@ -548,13 +565,13 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=closeSheet]');
   await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Shadow boxing"]');
   check('Shadow boxing hides distance and shows rounds', !(await page.isVisible('#rnDist')) && await page.isVisible('#rnRounds'));
-  await page.fill('#rnTime', '30:00'); await page.fill('#rnRounds', '8'); await page.click('[data-act=runSave]');
+  await page.fill('#rnM', '30'); await page.fill('#rnRounds', '8'); await page.click('[data-act=runSave]');
   const bx = await page.evaluate(() => { const B = window.__bigoh; const L = B.S.runs[B.UI.date]; const r = L[L.length - 1]; return { r, x: B.rateRun(B.UI.date, r), k: B.estKcal(r, B.UI.date) }; });
   check('Shadow boxing saves time and rounds, rated on time and calories', bx.r.rounds === 8 && bx.r.sec === 1800 && bx.r.dist === null && bx.x.parts.some(p => /Calories/.test(p.l)) && bx.k > 200, bx);
   await page.click('[data-act=closeSheet]');
   await page.click('[data-act=runNew]'); await page.click('[data-act=actPick][data-t="Rowing"]');
   check('Rowing asks for distance in meters', /\(m\)/.test(await page.textContent('#rnDistL')));
-  await page.fill('#rnDist', '2000'); await page.fill('#rnTime', '9:00'); await page.dispatchEvent('#rnTime', 'input');
+  await page.fill('#rnDist', '2000'); await page.fill('#rnM', '9'); await page.dispatchEvent('#rnM', 'input');
   check('Rowing pace is per 500 m (2:15)', /2:15 \/500 m/.test(await page.textContent('#rnPace')), await page.textContent('#rnPace'));
   await page.click('[data-act=closeSheet]');
   const wk2 = await page.evaluate(() => { const B = window.__bigoh; B.UI.tab = 'week'; B.UI.weekOf = B.weekStart(B.UI.date); B.render(); return document.body.innerText; });
