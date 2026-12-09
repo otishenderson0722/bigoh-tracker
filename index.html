@@ -98,6 +98,30 @@
   .star { font-size: 20px; color: var(--warn); }
   .spacer { height: 8px; }
   details summary { cursor: pointer; color: var(--blue); margin: 8px 0; }
+  /* interval timer: full screen, big text */
+  #hiit { position: fixed; inset: 0; z-index: 40; display: none; flex-direction: column; background: var(--bg);
+    padding: calc(14px + var(--safe-top)) 16px calc(16px + var(--safe-bot)); text-align: center; user-select: none; -webkit-user-select: none; }
+  #hiit.open { display: flex; }
+  body.noscroll { overflow: hidden; }
+  .hx-top { display: flex; justify-content: space-between; color: var(--muted); font-size: 15px; }
+  .hx-prog { height: 6px; background: var(--card2); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+  .hx-prog i { display: block; height: 100%; background: var(--accent); }
+  .hx-mid { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; }
+  .hx-kind { font-size: 30px; font-weight: 800; letter-spacing: 2px; }
+  .hx-tag { font-size: 16px; color: var(--muted); }
+  .hx-move { font-size: clamp(30px, 9vw, 52px); font-weight: 800; line-height: 1.1; margin: 10px 0; }
+  .hx-time { font-size: clamp(110px, 42vw, 220px); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .hx-next { font-size: 20px; margin-top: 10px; }
+  .hx-btns { display: flex; gap: 10px; }
+  .hx-btns button { flex: 1; font-size: 22px; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
+  .cal-h { text-align: center; color: var(--muted); font-size: 12px; }
+  .cal-d { background: var(--card); border-radius: 8px; min-height: 52px; padding: 3px; text-align: center; cursor: pointer; }
+  .cal-d.done { background: #173a2a; }
+  .cal-d.today { outline: 2px solid var(--blue); }
+  .cal-n { font-size: 12px; color: var(--muted); }
+  .cal-m { font-size: 15px; line-height: 1.2; word-break: break-all; }
+  .cal-p { font-size: 11px; color: var(--muted); opacity: .6; }
 </style>
 </head>
 <body>
@@ -111,6 +135,7 @@
   <button data-act="tab" data-tab="more"><span class="ic">⚙️</span>More</button>
 </nav>
 <div id="sheetWrap"><div id="sheet"></div></div>
+<div id="hiit"></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -140,6 +165,15 @@ const DEFAULT_SPLIT = [
   { name: 'Arms & Conditioning', exercises: ['Close-Grip Barbell Bench Press', 'EZ-Bar Curl', 'EZ-Bar Skullcrusher', 'Hammer Curls', 'Walking, Treadmill'] },
 ];
 
+// Otis's 5-day lifting split, built for his home gear (dumbbells, TRX, bench). days: 0 = Sun, 1 = Mon ... 6 = Sat
+const LIFT_SPLIT = [
+  { name: 'Chest & Triceps', days: [1, 4], exercises: ['Dumbbell Bench Press', 'Incline Dumbbell Press', 'Dumbbell Flyes', 'Pushups', 'Lying Dumbbell Tricep Extension', 'Bench Dips', 'Tricep Dumbbell Kickback'] },
+  { name: 'Legs & Biceps', days: [2, 5], exercises: ['Dumbbell Squat', 'Stiff-Legged Dumbbell Deadlift', 'Dumbbell Rear Lunge', 'Dumbbell Step Ups', 'Standing Dumbbell Calf Raise', 'Dumbbell Bicep Curl', 'Hammer Curls'] },
+  { name: 'Back & Shoulders', days: [3], exercises: ['One-Arm Dumbbell Row', 'TRX Wide Row', 'Bent Over Two-Dumbbell Row', 'Dumbbell Shoulder Press', 'Side Lateral Raise', 'Reverse Flyes', 'Dumbbell Shrug'] },
+];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const daysText = (days) => (days || []).slice().sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(d => WEEKDAYS[d]).join(' & ');
+
 function defaultState() {
   return {
     version: 1,
@@ -163,6 +197,7 @@ function defaultState() {
     suppLog: {},     // 'YYYY-MM-DD' -> { suppId: true }
     quick: {},       // quick sets outside a workout: 'YYYY-MM-DD' -> [{id, name, w, r}]
     runs: {},        // runs & cardio: 'YYYY-MM-DD' -> [{id, type, dist, sec, avgHr, maxHr, kcal, ...}]
+    hiit: {},        // interval timer sessions: 'YYYY-MM-DD' -> [{id, r: 'A'|'B', v: 'A1'.., sec, full}]
   };
 }
 
@@ -237,7 +272,7 @@ function migrate(s) {
   s = Object.assign(d, s || {});
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
-  for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick', 'runs']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+  for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick', 'runs', 'hiit']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
   for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps', 'places']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
   if ((s.tplV || 0) < 2) { // add the worksheet workouts (v2 = exactly as on the sheet); keeps your own
@@ -247,6 +282,17 @@ function migrate(s) {
       if (i >= 0 && s.tplAdded) s.split[i] = copy; else if (i < 0) s.split.push(copy);
     }
     s.tplAdded = true; s.tplV = 2;
+  }
+  if ((s.splitV || 0) < 1) { // Otis's 5-day lifting split (Mon/Thu, Tue/Fri, Wed). Keeps any workout he changed.
+    const def = (n) => (DEFAULT_SPLIT.find(x => x.name === n) || {}).exercises;
+    for (const t of LIFT_SPLIT) {
+      const i = s.split.findIndex(x => x.name.toLowerCase() === t.name.toLowerCase());
+      const copy = { name: t.name, days: t.days.slice(), exercises: t.exercises.slice() };
+      if (i < 0) s.split.push(copy); // added at the end, so saved workouts keep pointing at the right one
+      else if (JSON.stringify(s.split[i].exercises) === JSON.stringify(def(t.name))) s.split[i] = copy;
+      else if (!(s.split[i].days || []).length) s.split[i].days = t.days.slice();
+    }
+    s.splitV = 1;
   }
   return s;
 }
@@ -844,7 +890,8 @@ function nextRoutines(k) {
   const li = lastK ? S.workouts[lastK].day : -1, n = S.split.length;
   const ld = (i) => Object.keys(S.workouts).filter(x => x < k && S.workouts[x].day === i).sort().pop() || '';
   return S.split.map((d, i) => ({ i, ld: ld(i), pos: (i - li - 1 + n) % n })).filter(x => S.split[x.i].exercises.length)
-    .sort((a, b) => a.ld.localeCompare(b.ld) || a.pos - b.pos).map(x => x.i);
+    .sort((a, b) => a.ld.localeCompare(b.ld) || a.pos - b.pos).map(x => x.i)
+    .sort((a, b) => ((S.split[b].days || []).includes(parseKey(k).getDay()) ? 1 : 0) - ((S.split[a].days || []).includes(parseKey(k).getDay()) ? 1 : 0));
 }
 function openToday(pick) {
   const k = UI.date, order = nextRoutines(k);
@@ -862,7 +909,7 @@ function openToday(pick) {
   }).join('');
   openSheet(`<div class="sheethead"><h2 style="margin:0">🎯 Today's workout</h2><button class="ghost" data-act="closeSheet">Close</button></div>
     <div class="card"><h2 style="margin:0">${esc(d.name)}</h2>
-      <div class="muted small">${ld ? 'Last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) + '. It has been the longest of your workouts.' : 'You haven\u2019t done this one yet.'}</div>
+      <div class="muted small">${(d.days || []).includes(parseKey(k).getDay()) ? 'On your plan for ' + esc(daysText(d.days)) + '. ' : ''}${ld ? 'Last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) + '.' + ((d.days || []).includes(parseKey(k).getDay()) ? '' : ' It has been the longest of your workouts.') : 'You haven\u2019t done this one yet.'}</div>
       ${rd && rd.tired ? `<div class="small warn" style="margin-top:6px">⚠️ ${esc(rd.msg)}</div>` : ''}</div>
     <button class="primary big" data-act="todayStart" data-i="${i}">▶️ Start this workout</button>
     <div class="spacer"></div><button class="big" data-act="todayOther">🔀 Something else${order.length > 1 ? ` (${UI.todayPick + 1} of ${order.length})` : ''}</button>
@@ -952,6 +999,214 @@ function openBuildOwn() {
 }
 
 /* =========================================================
+   INTERVAL TIMER (Routine A on Saturdays, Routine B on Sundays)
+   Big text, a beep on every switch, the screen stays awake (Wake Lock).
+   Sessions are saved in S.hiit: 'YYYY-MM-DD' -> [{id, r, v, sec, full}]
+   ========================================================= */
+const HIIT_A = {
+  warm: ['Bodyweight squats', 'Hip openers', 'Forward bow bends'],
+  cool: ['Around the World (one way)', 'Around the World (other way)', 'Standing hip circles (one way)', 'Standing hip circles (other way)'],
+  A1: { sprint: ['Air squats', 'Wall climbers', 'High-knee marches'], rec: ['Nordic skier steps', 'Overhead side reaches', 'Side-to-side butt kicks', 'Open-palm torso twists'] },
+  A2: { sprint: ['Stationary lunges', 'Overhead swings', 'Side-to-side steps'], rec: ['High wide side knees', 'Side-to-side leg lifts', 'Nordic skier steps', 'Overhead side reaches'] },
+  A3: { sprint: ['T-leg lifts', 'Tricep kickbacks', 'Standing bird-dog reaches'], rec: ['Knee plank hold', 'Open-palm torso twists', 'High wide side knees', 'Nordic skier steps'] },
+};
+const HIIT_B = ['Squat punches', 'Bent-over delta pulls', 'Knee hovers (bear-plank hold)', 'Boxer bounce', 'Superman swimmers', 'Isometric squat hold', 'Angel pumps',
+  'Supine knee-to-chest with butterfly hip openers', 'Quadruped knee kick-backs', 'Step-out jacks into predator jacks (no jumping)', 'Around-the-world elbow planks', 'Reverse push-ups', 'Squat punches', 'Boxer bounce'];
+const HIIT_NAMES = { A: 'Routine A', B: 'Routine B' };
+// Sprints rotate each week: the week of Mon Dec 7, 2026 is A1, then A2, then A3, then A1 again.
+function hiitVariantFor(k) {
+  const w = Math.round((parseKey(weekStart(k)) - parseKey('2026-12-07')) / 864e5 / 7);
+  return 'A' + (((w % 3) + 3) % 3 + 1);
+}
+// Every step of a routine: { name, sec, kind: warm | sprint | rec | cool | work, tag }
+function hiitSteps(r, v) {
+  if (r === 'B') return HIIT_B.map((name, i) => ({ name, sec: 30, kind: 'work', tag: `Move ${i + 1} of 14` }));
+  const A = HIIT_A[v] || HIIT_A.A1, out = [];
+  HIIT_A.warm.forEach((name, i) => out.push({ name, sec: 40, kind: 'warm', tag: `Warm-up ${i + 1} of 3` }));
+  for (let round = 0; round < 3; round++) {
+    out.push({ name: A.sprint[round], sec: 20, kind: 'sprint', tag: `Sprint ${round + 1} of 3: go hard!` });
+    A.rec.forEach((name, i) => out.push({ name, sec: 30, kind: 'rec', tag: `Recovery ${i + 1} of 4 (round ${round + 1} of 3)` }));
+  }
+  HIIT_A.cool.forEach((name, i) => out.push({ name, sec: 15, kind: 'cool', tag: `Cool-down ${i + 1} of 4` }));
+  return out;
+}
+const HIIT_KIND = { warm: ['WARM-UP', '#f0b429'], sprint: ['SPRINT', '#ef5d5d'], rec: ['RECOVERY', '#5aa9ff'], cool: ['COOL-DOWN', '#2fbf7f'], work: ['GO', '#ef8a3c'], ready: ['GET READY', '#9aa3b2'] };
+const hiitTotal = (steps) => steps.reduce((a, s) => a + s.sec, 0);
+const hiitLabel = (x) => x.r === 'B' ? 'Routine B' : 'Routine A (' + (x.v || 'A1') + ')';
+function hiitDone(k) { return (S.hiit[k] || []); }
+
+// Sheet: look at the moves, pick A1/A2/A3, then start
+function openHiit(r, v) {
+  const k = UI.date;
+  r = r || (parseKey(k).getDay() === 0 ? 'B' : 'A');
+  v = r === 'A' ? (v || hiitVariantFor(k)) : '';
+  const steps = hiitSteps(r, v), tot = hiitTotal(steps);
+  const kinds = r === 'B' ? [['work', 'All 14 moves, 30 seconds each, no rest']] : [['warm', 'Warm-up: 40 seconds each'], ['sprint', 'Sprints: 20 seconds, all out'], ['rec', 'Recovery: 30 seconds each'], ['cool', 'Cool-down: 15 seconds each']];
+  openSheet(`<div class="sheethead"><h2 style="margin:0">⏱️ Interval timer</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="row" style="gap:8px">${['A', 'B'].map(x => `<button class="pill ${r === x ? 'primary' : ''}" data-act="hiitOpen" data-r="${x}">${x === 'A' ? 'Routine A · Sat' : 'Routine B · Sun'}</button>`).join('')}</div>
+    ${r === 'A' ? `<label>Which sprints? This week is <b>${hiitVariantFor(k)}</b></label><div class="row" style="gap:8px">${['A1', 'A2', 'A3'].map(x => `<button class="pill ${v === x ? 'primary' : ''}" data-act="hiitOpen" data-r="A" data-v="${x}">${x}</button>`).join('')}</div>` : ''}
+    <div class="spacer"></div><button class="primary big" data-act="hiitStart" data-r="${r}" data-v="${v}" id="hiitGo">▶️ Start ${esc(hiitLabel({ r, v }))} · ${fmtDur(tot)}</button>
+    <div class="muted small" style="margin-top:6px">Tip: turn your ringer on (the switch on the side of the iPhone) so you hear the beeps. The screen stays on while the timer runs.</div>
+    <div class="card" style="margin-top:10px"><h3>What's in it</h3>
+      <div class="small" style="margin:6px 0">${kinds.map(([kd, t]) => `<span style="color:${HIIT_KIND[kd][1]}">■</span> ${t}`).join('<br>')}</div>
+      ${steps.map((s, i) => `<div class="small" style="margin-top:3px"><span style="color:${HIIT_KIND[s.kind][1]}">■</span> ${i + 1}. ${esc(s.name)} <span class="muted">${s.sec}s</span></div>`).join('')}</div>`);
+}
+
+// ---- sound: Web Audio beeps. iPhone only allows sound after a tap, so the Start tap unlocks it.
+let hiitAC = null;
+function hiitAudio() {
+  try {
+    if (!hiitAC) hiitAC = new (window.AudioContext || window.webkitAudioContext)();
+    if (hiitAC.state === 'suspended') hiitAC.resume();
+    const o = hiitAC.createOscillator(), g = hiitAC.createGain(); g.gain.value = 0.0001; o.connect(g); g.connect(hiitAC.destination); o.start(); o.stop(hiitAC.currentTime + 0.02);
+  } catch (e) { hiitAC = null; }
+}
+function beep(freq = 880, ms = 180, times = 1) {
+  if (!hiitAC) return;
+  try {
+    if (hiitAC.state === 'suspended') hiitAC.resume();
+    for (let i = 0; i < times; i++) {
+      const t0 = hiitAC.currentTime + i * (ms + 90) / 1000;
+      const o = hiitAC.createOscillator(), g = hiitAC.createGain();
+      o.type = 'square'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.5, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
+      o.connect(g); g.connect(hiitAC.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02);
+    }
+  } catch (e) {}
+  if (navigator.vibrate) try { navigator.vibrate(times > 1 ? [200, 100, 200] : 200); } catch (e) {}
+}
+
+// ---- keep the screen on (Screen Wake Lock API; iPhone iOS 18.4+ in Home Screen apps)
+let hiitLock = null;
+async function hiitWake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !document.hidden) { if (!hiitLock) { hiitLock = await navigator.wakeLock.request('screen'); hiitLock.addEventListener('release', () => { hiitLock = null; }); } }
+    else if (!on && hiitLock) { await hiitLock.release(); hiitLock = null; }
+  } catch (e) { hiitLock = null; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && T && !T.paused && !T.finished) hiitWake(true); });
+
+// ---- the running timer. Time comes from the clock, so it stays right even if the phone is slow.
+let T = null, hiitTick = null;
+const GET_READY = 5;
+function hiitStart(r, v) {
+  hiitAudio();
+  const steps = [{ name: 'Get ready', sec: GET_READY, kind: 'ready', tag: 'Starting soon' }].concat(hiitSteps(r, v));
+  T = { r, v, steps, i: 0, stepEnd: Date.now() + GET_READY * 1000, paused: false, left: 0, last: -1, done: 0, date: UI.date, finished: false };
+  closeSheet(); $('#hiit').classList.add('open'); document.body.classList.add('noscroll');
+  hiitWake(true);
+  clearInterval(hiitTick); hiitTick = setInterval(hiitUpdate, 200);
+  hiitDraw(); beep(660, 120);
+}
+function hiitGo(i) { // jump to step i (switch beep)
+  T.i = i; T.stepEnd = Date.now() + T.steps[i].sec * 1000; T.left = T.steps[i].sec * 1000; T.last = -1;
+  const s = T.steps[i];
+  if (s.kind === 'sprint') beep(1320, 220, 2); else beep(990, 400);
+  hiitDraw();
+}
+function hiitUpdate() {
+  if (!T || T.paused || T.finished) return;
+  const now = Date.now();
+  while (now >= T.stepEnd) {
+    if (T.steps[T.i].kind !== 'ready') T.done += T.steps[T.i].sec;
+    if (T.i + 1 >= T.steps.length) { hiitFinish(true); return; }
+    const over = now - T.stepEnd;
+    hiitGo(T.i + 1);
+    T.stepEnd -= over; // stay on the clock even if a tick came late
+  }
+  const left = Math.ceil((T.stepEnd - now) / 1000);
+  if (left !== T.last) { if (left <= 3 && left >= 1) beep(660, 90); T.last = left; hiitDraw(); }
+}
+function hiitDraw() {
+  if (!T) return;
+  const s = T.steps[T.i], nx = T.steps[T.i + 1];
+  const left = T.paused ? Math.ceil(T.left / 1000) : Math.max(0, Math.ceil((T.stepEnd - Date.now()) / 1000));
+  const total = hiitTotal(T.steps.slice(1));
+  const elapsed = T.steps.slice(1, T.i).reduce((a, x) => a + x.sec, 0) + (s.kind === 'ready' ? 0 : s.sec - left);
+  const [lab, col] = HIIT_KIND[s.kind];
+  if (T.finished) {
+    $('#hiit').style.background = '#123524';
+    $('#hiit').innerHTML = `<div class="hx-top">${esc(hiitLabel(T))}</div>
+      <div class="hx-mid"><div class="hx-kind" style="color:#2fbf7f">DONE!</div><div class="hx-move">Great work 💪</div>
+      <div class="hx-next">${fmtDur(T.done)} ${T.full ? 'complete. Saved to your calendar.' : 'done. Saved to your calendar as part of a session.'}</div></div>
+      <div class="hx-btns"><button class="primary big" data-act="hiitClose">Close</button></div>`;
+    return;
+  }
+  $('#hiit').style.background = s.kind === 'sprint' ? '#3a1414' : s.kind === 'ready' ? '#0f1115' : '#0f1115';
+  $('#hiit').innerHTML = `<div class="hx-top"><span>${esc(hiitLabel(T))}</span><span>${fmtDur(Math.max(0, total - elapsed))} left</span></div>
+    <div class="hx-prog"><i style="width:${Math.min(100, elapsed / total * 100)}%"></i></div>
+    <div class="hx-mid">
+      <div class="hx-kind" style="color:${col}">${lab}</div>
+      <div class="hx-tag">${esc(s.tag)}</div>
+      <div class="hx-move" id="hxMove">${esc(s.kind === 'ready' ? (nx ? nx.name : '') : s.name)}</div>
+      <div class="hx-time" id="hxTime" style="color:${col}">${left}</div>
+      <div class="hx-next" id="hxNext">${s.kind === 'ready' ? 'First move' : nx ? 'Next: <b>' + esc(nx.name) + '</b> <span class="muted">(' + HIIT_KIND[nx.kind][0].toLowerCase() + ', ' + nx.sec + 's)</span>' : 'Last one! 🏁'}</div>
+      ${T.paused ? '<div class="hx-tag" style="color:var(--warn);margin-top:8px">PAUSED</div>' : ''}
+    </div>
+    <div class="hx-btns">
+      <button class="big" data-act="hiitSkip" data-d="-1" aria-label="Back one move">⏮</button>
+      <button class="primary big" data-act="hiitPause" style="flex:2">${T.paused ? '▶️ Resume' : '⏸ Pause'}</button>
+      <button class="big" data-act="hiitSkip" data-d="1" aria-label="Skip to next move">⏭</button>
+    </div>
+    <button class="ghost" style="width:100%;margin-top:8px;color:var(--bad)" data-act="hiitStop">■ Stop</button>`;
+}
+function hiitFinish(full) {
+  clearInterval(hiitTick); hiitTick = null;
+  T.finished = true; T.full = full;
+  if (T.done >= 30) {
+    const k = T.date; (S.hiit[k] = S.hiit[k] || []).push({ id: uid(), r: T.r, v: T.v || '', sec: T.done, full });
+    save();
+  }
+  if (full) beep(990, 600, 3);
+  hiitWake(false);
+  hiitDraw();
+  if (!full && T.done < 30) hiitClose();
+}
+function hiitClose() {
+  clearInterval(hiitTick); hiitTick = null; hiitWake(false); T = null;
+  $('#hiit').classList.remove('open'); $('#hiit').innerHTML = ''; document.body.classList.remove('noscroll');
+  render();
+}
+
+// ---- calendar: a month with a mark on every day you trained
+function dayMarks(d) {
+  const m = [];
+  if (S.workouts[d]) m.push('🏋️');
+  if ((S.hiit[d] || []).length) m.push('⏱️');
+  if ((S.runs[d] || []).length) m.push(act(S.runs[d][0].type).icon || '🏃');
+  return m;
+}
+function openCalendar(mk) {
+  UI.calMonth = mk || UI.calMonth || todayKey().slice(0, 7);
+  const [y, mo] = UI.calMonth.split('-').map(Number);
+  const first = new Date(y, mo - 1, 1), days = new Date(y, mo, 0).getDate();
+  const lead = (first.getDay() + 6) % 7; // Monday first
+  const t = todayKey();
+  let cells = '', lifts = 0, ints = 0, cardio = 0, active = 0;
+  for (let i = 0; i < lead; i++) cells += '<div></div>';
+  for (let d = 1; d <= days; d++) {
+    const k = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const m = dayMarks(k); if (m.length) active++;
+    if (S.workouts[k]) lifts++; ints += (S.hiit[k] || []).length; cardio += (S.runs[k] || []).length;
+    const plan = k > t ? planFor(k) : '';
+    cells += `<div class="cal-d ${k === t ? 'today' : ''} ${m.length ? 'done' : ''}" data-act="gotoDate" data-k="${k}" data-to="workout" data-close="1"><div class="cal-n">${d}</div><div class="cal-m">${m.join('')}${!m.length && plan ? `<span class="cal-p">${plan}</span>` : ''}</div></div>`;
+  }
+  const prev = dkey(new Date(y, mo - 2, 1)).slice(0, 7), next = dkey(new Date(y, mo, 1)).slice(0, 7);
+  openSheet(`<div class="sheethead"><h2 style="margin:0">📅 Workout calendar</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="datebar"><button class="icon" data-act="calMonth" data-m="${prev}">‹</button><div class="d">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</div><button class="icon" data-act="calMonth" data-m="${next}">›</button></div>
+    <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<div class="cal-h">${x}</div>`).join('')}${cells}</div>
+    <div class="small" style="margin-top:10px">🏋️ lifting · ⏱️ interval timer · 🏃 run, walk or other cardio. Faint letters on days ahead show the plan.</div>
+    <div class="card" style="margin-top:10px"><b>${active}</b> active day${active === 1 ? '' : 's'} this month: ${lifts} lifting, ${ints} interval, ${cardio} cardio.<div class="muted small">Tap a day to open it.</div></div>`);
+}
+// The weekly plan: lifting days from "My workouts" + Routine A on Saturday, Routine B on Sunday
+function planFor(k) {
+  const wd = parseKey(k).getDay();
+  if (wd === 6) return 'A'; if (wd === 0) return 'B';
+  return S.split.some(d => (d.days || []).includes(wd)) ? 'L' : '';
+}
+function scheduledFor(k) { const wd = parseKey(k).getDay(); return S.split.findIndex(d => (d.days || []).includes(wd)); }
+
+/* =========================================================
    RUNS & CARDIO: numbers from the Garmin watch, typed in after the run.
    ========================================================= */
 /* Activity types. Old saved types (Run, Treadmill run, Walk, Hike, Bike, Other cardio) keep their names.
@@ -1028,6 +1283,14 @@ function runLine(r, k) {
     r.avgHr ? '❤️ ' + r.avgHr + ' avg' : '', r.kcal ? r.kcal + ' cal' : est ? 'about ' + est + ' cal (estimate)' : '',
     r.place || num(r.ft) ? '⛰ ' + [r.place, num(r.ft) ? num(r.ft).toLocaleString() + ' ft' : ''].filter(Boolean).join(' ') : ''].filter(Boolean);
   return bits.join(' · ');
+}
+function hiitCard(k) {
+  const wd = parseKey(k).getDay(), done = hiitDone(k);
+  const r = wd === 0 ? 'B' : 'A', v = hiitVariantFor(k);
+  const today = wd === 6 || wd === 0;
+  return `<div class="card"><div class="row between"><h2 style="margin:0">⏱️ Interval timer</h2><button class="ghost" data-act="calendar">📅 Calendar</button></div>
+    ${done.length ? done.map(x => `<div class="small good" style="margin-top:4px">✅ ${esc(hiitLabel(x))}: ${fmtDur(x.sec)}${x.full ? ' (full)' : ' (part)'}</div>`).join('') : ''}
+    <button class="${today && !done.length ? 'primary ' : ''}big" style="margin-top:8px" data-act="hiitOpen" data-r="${today ? r : ''}">${today ? `▶️ ${wd === 6 ? 'Saturday' : 'Sunday'}: ${r === 'A' ? 'Routine A (' + v + '), 10 min' : 'Routine B, 7 min'}` : '▶️ Routine A (Sat) or B (Sun)'}</button></div>`;
 }
 function runsCard(k) {
   const list = S.runs[k] || [];
@@ -1236,13 +1499,16 @@ function openRunRate(r) {
 function renderWorkout() {
   const k = UI.date;
   const w = S.workouts[k];
-  let h = dateBar() + runsCard(k) + quickCard(k);
+  const si = w ? -1 : scheduledFor(k);
+  let h = dateBar();
+  if (si >= 0) h += `<button class="primary big" style="margin-bottom:12px" data-act="openRoutine" data-i="${si}">📅 ${esc(parseKey(k).toLocaleDateString(undefined, { weekday: 'long' }))} is <b>${esc(S.split[si].name)}</b><br><span class="small">${S.split[si].exercises.length} exercises${lastRoutineDate(si) ? ' · last done ' + esc(niceDate(lastRoutineDate(si), { month: 'short', day: 'numeric' })) : ''} · tap to start</span></button>`;
+  h += hiitCard(k) + runsCard(k) + quickCard(k);
   if (!w) {
     const last = lastWorkoutBefore(k);
     h += `<div class="card"><h2>Pick a workout</h2><div class="muted small" style="margin-bottom:8px">Any order, any day.${last ? ' Last time: <b>' + esc(last.name) + '</b>.' : ''}</div>
       ${S.split.length ? (() => { const nx = nextRoutines(k)[0]; return nx != null ? `<button class="primary big" style="margin-bottom:8px" data-act="todayOpen">🎯 Today's workout<br><span class="small">Next up: ${esc(S.split[nx].name)}, with a target for each exercise</span></button>` : ''; })() : ''}
       <button class="big" style="margin-bottom:8px" data-act="buildOwn">🧩 Build my own (pick muscles)</button>
-      ${S.split.map((d, i) => { const ld = lastRoutineDate(i); return `<button class="big" style="margin-bottom:8px;text-align:left" data-act="openRoutine" data-i="${i}"><b>${esc(d.name)}</b><br><span class="muted small">${d.sheet ? d.exercises.length + ' moves, like the sheet' : d.exercises.length + ' exercises'}${ld ? ' · last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) : ''}</span></button>`; }).join('')}
+      ${S.split.map((d, i) => { const ld = lastRoutineDate(i); return `<button class="big" style="margin-bottom:8px;text-align:left" data-act="openRoutine" data-i="${i}"><b>${esc(d.name)}</b>${(d.days || []).length ? ` <span class="small" style="color:var(--blue)">${esc(daysText(d.days))}</span>` : ''}<br><span class="muted small">${d.sheet ? d.exercises.length + ' moves, like the sheet' : d.exercises.length + ' exercises'}${ld ? ' · last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) : ''}</span></button>`; }).join('')}
       <button class="big" data-act="startWorkout" data-i="-1">Blank workout (add exercises as you go)</button>
       <div class="spacer"></div><button class="big" data-act="library">📚 Browse the exercise library</button>
       <div class="muted small" style="margin-top:8px">Add, change or delete workouts in the More tab.</div></div>`;
@@ -1840,7 +2106,8 @@ function weekData(ws) {
   const rhr = avgOf(series('rhr', ws, days[6]).map(p => p.v));
   const steps = avgOf(series('steps', ws, days[6]).map(p => p.v));
   const runs = days.flatMap(d => (S.runs[d] || []).map(r => Object.assign({ d }, r)));
-  return { days, logged, totals, avg, workouts, wAvg, hrv, rhr, steps, runs };
+  const hiit = days.flatMap(d => (S.hiit[d] || []).map(x => Object.assign({ d }, x)));
+  return { days, logged, totals, avg, workouts, wAvg, hrv, rhr, steps, runs, hiit };
 }
 
 function renderWeek() {
@@ -1860,7 +2127,10 @@ function renderWeek() {
     tips.push(`${proOk >= W.logged.length * 0.7 ? '✅' : '⚠️'} Protein goal hit on <b>${proOk} of ${W.logged.length}</b> logged days. Protein protects muscle while you lose fat.`);
     tips.push(`${calOk >= W.logged.length * 0.7 ? '✅' : '⚠️'} Stayed at or under calories on <b>${calOk} of ${W.logged.length}</b> logged days.`);
   } else tips.push('No food logged this week yet.');
-  tips.push(`${W.workouts.length >= 4 ? '✅' : '🏋️'} <b>${W.workouts.length}</b> workout${W.workouts.length === 1 ? '' : 's'} this week.`);
+  const liftPlan = W.days.filter(d => scheduledFor(d) >= 0).length;
+  tips.push(`${W.workouts.length >= (liftPlan || 4) ? '✅' : '🏋️'} <b>${W.workouts.length}</b> lifting workout${W.workouts.length === 1 ? '' : 's'} this week${liftPlan ? ` (your plan has ${liftPlan})` : ''}.`);
+  const hA = W.hiit.filter(x => x.r === 'A'), hB = W.hiit.filter(x => x.r === 'B');
+  tips.push(`${hA.length && hB.length ? '✅' : '⏱️'} Interval timer: Routine A ${hA.length ? '✓ (' + esc(hA.map(x => x.v).join(', ')) + ')' : 'not done'}, Routine B ${hB.length ? '✓' : 'not done'}${W.hiit.length ? `. ${W.hiit.length} session${W.hiit.length === 1 ? '' : 's'}, ${fmtDur(W.hiit.reduce((a, x) => a + x.sec, 0))} total` : ''}.`);
   if (W.runs && W.runs.length) {
     // One line per kind of activity, so walks never mix into run pace
     const groups = [['run', '🏃', 'Run', 'Runs'], ['walk', '🚶', 'Walk', 'Walks'], ['hike', '🥾', 'Hike', 'Hikes'], ['bike', '🚴', 'Bike ride', 'Bike rides'], ['ibike', '🚴', 'Indoor bike ride', 'Indoor bike rides'], ['row', '🚣', 'Row', 'Rows'], ['box', '🥊', 'Shadow boxing session', 'Shadow boxing sessions'], ['other', '❤️', 'Other cardio session', 'Other cardio sessions']];
@@ -1903,7 +2173,7 @@ function renderWeek() {
   const maxCal = Math.max(num(g.cal), ...W.days.map(d => dayTotals(d).cal), 1);
   h += `<div class="card"><h2>Day by day</h2>${W.days.map(d => {
     const t = dayTotals(d); const has = (S.foods[d] || []).length;
-    return `<div style="margin:8px 0" data-act="gotoDate" data-k="${d}"><div class="row between small"><span>${parseKey(d).toLocaleDateString(undefined, { weekday: 'short' })} ${S.workouts[d] ? '🏋️' : ''}</span>
+    return `<div style="margin:8px 0" data-act="gotoDate" data-k="${d}"><div class="row between small"><span>${parseKey(d).toLocaleDateString(undefined, { weekday: 'short' })} ${dayMarks(d).join('')}</span>
       <span class="muted">${has ? r0(t.cal) + ' cal · ' + r0(t.protein) + 'g protein' : 'not logged'}</span></div>
       <div class="bar"><i class="${t.cal > num(g.cal) ? 'over' : ''}" style="width:${has ? t.cal / maxCal * 100 : 0}%"></i></div></div>`;
   }).join('')}</div>`;
@@ -1912,7 +2182,9 @@ function renderWeek() {
   h += `<div class="card"><h2>Workouts</h2>${W.workouts.length ? W.workouts.map(({ d, w }) => {
     let sets = 0, vol = 0; for (const ex of w.exercises) for (const s of ex.sets) if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); }
     return `<div class="item" data-act="gotoDate" data-k="${d}" data-to="workout"><div class="grow">${esc(w.name)}<div class="muted small">${sets} sets · ${r0(vol).toLocaleString()} ${u} volume</div></div><div class="muted small">${parseKey(d).toLocaleDateString(undefined, { weekday: 'short' })}</div></div>`;
-  }).join('') : '<div class="muted small">No workouts logged.</div>'}</div>`;
+  }).join('') : '<div class="muted small">No lifting workouts logged.</div>'}
+    ${W.hiit.map(x => `<div class="item" data-act="gotoDate" data-k="${x.d}" data-to="workout"><div class="grow">⏱️ ${esc(hiitLabel(x))}<div class="muted small">${fmtDur(x.sec)}${x.full ? ', full session' : ', part of a session'}</div></div><div class="muted small">${parseKey(x.d).toLocaleDateString(undefined, { weekday: 'short' })}</div></div>`).join('')}
+    <div class="spacer"></div><button class="big" data-act="calendar">📅 Workout calendar</button></div>`;
 
   // recovery
   const cmp = (a, b, better, unit) => a == null ? '–' : `<b>${r0(a)} ${unit}</b>${b != null ? ` <span class="small ${((a - b) * (better === 'up' ? 1 : -1)) >= 0 ? 'good' : 'warn'}">(${a - b > 0 ? '+' : ''}${r0(a - b)} vs last wk)</span>` : ''}`;
@@ -1927,7 +2199,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-08 easy-time-entry';
+const APP_VERSION = '2026-12-09 interval-timer';
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -1955,8 +2227,9 @@ function renderMore() {
 
   <div class="card"><h2>🏋️ My workouts</h2>
     <div class="muted small">These show on the Workout tab. Do them in any order. One exercise per line.</div>
-    ${S.split.map((d, i) => `<details style="margin-top:8px"><summary><b>${esc(d.name)}</b> <span class="muted small">(${d.exercises.length} exercises)</span></summary>
+    ${S.split.map((d, i) => `<details style="margin-top:8px" ${UI.openSplit === i ? 'open' : ''}><summary><b>${esc(d.name)}</b> <span class="muted small">(${d.exercises.length} exercises${(d.days || []).length ? ', ' + esc(daysText(d.days)) : ''})</span></summary>
       <label>Name</label><input data-split-name="${i}" value="${esc(d.name)}">
+      <label>Which days? (optional)</label><div class="row wrap" style="gap:6px">${[1, 2, 3, 4, 5, 6, 0].map(wd => `<button class="pill ${(d.days || []).includes(wd) ? 'primary' : ''}" data-act="splitDay" data-i="${i}" data-d="${wd}">${WEEKDAYS[wd]}</button>`).join('')}</div>
       <label>Exercises</label><textarea data-split-ex="${i}">${esc(d.exercises.join('\n'))}</textarea>
       <div class="row between"><button class="ghost" data-act="splitLib" data-i="${i}">＋ Add from exercise library</button><button class="ghost" style="color:var(--bad)" data-act="splitDel" data-i="${i}">Delete</button></div></details>`).join('')}
     ${S.swaps && Object.keys(S.swaps).length ? `<h3 style="margin-top:12px">🔄 My swaps</h3>${Object.entries(S.swaps).map(([a, b]) => `<div class="item"><div class="grow small">${esc(a)} → <b>${esc(b)}</b></div><button class="ghost" data-act="swapForget" data-n="${esc(a)}">Remove</button></div>`).join('')}` : ''}
@@ -2074,7 +2347,7 @@ function todayCard() {
   const items = [
     ['Weigh-in', S.body[k] && S.body[k].weight != null, 'body'],
     ['Log food', (S.foods[k] || []).length > 0, 'food'],
-    ['Workout', !!S.workouts[k], 'workout'],
+    ['Workout', !!S.workouts[k] || hiitDone(k).length > 0, 'workout'],
     ['Water goal', wg > 0 && num(S.water[k]) >= wg, 'food'],
   ];
   if (activeSupps().length) items.push(['Vitamins', suppsDone(k), 'supps']);
@@ -2590,6 +2863,37 @@ const actions = {
     UI.pickSel = null; save(); closeSheet(); render(); window.scrollTo(0, 0);
   },
   todayOpen: () => openToday(0),
+  hiitOpen: (el) => openHiit(el.dataset.r || '', el.dataset.v || ''),
+  hiitStart: (el) => hiitStart(el.dataset.r, el.dataset.v),
+  hiitPause: () => {
+    if (!T) return;
+    if (T.paused) { T.paused = false; T.stepEnd = Date.now() + T.left; hiitAudio(); hiitWake(true); }
+    else { T.paused = true; T.left = Math.max(0, T.stepEnd - Date.now()); }
+    hiitDraw();
+  },
+  hiitSkip: (el) => {
+    if (!T) return;
+    const d = +el.dataset.d, s = T.steps[T.i];
+    if (d > 0 && s.kind !== 'ready') T.done += Math.max(0, s.sec - Math.ceil((T.paused ? T.left : T.stepEnd - Date.now()) / 1000));
+    const j = T.i + d;
+    if (j >= T.steps.length) { hiitFinish(true); return; }
+    hiitGo(Math.max(0, j));
+    if (T.paused) T.left = T.steps[T.i].sec * 1000;
+  },
+  hiitStop: () => {
+    if (!T) return;
+    const s = T.steps[T.i];
+    if (s.kind !== 'ready') T.done += Math.max(0, s.sec - Math.ceil((T.paused ? T.left : T.stepEnd - Date.now()) / 1000));
+    hiitFinish(false);
+  },
+  hiitClose: () => hiitClose(),
+  calendar: () => openCalendar(todayKey().slice(0, 7)),
+  calMonth: (el) => openCalendar(el.dataset.m),
+  splitDay: (el) => {
+    persistSplitInputs(); const d = S.split[+el.dataset.i], wd = +el.dataset.d;
+    d.days = d.days || []; const j = d.days.indexOf(wd); if (j >= 0) d.days.splice(j, 1); else d.days.push(wd);
+    save(); UI.openSplit = +el.dataset.i; render();
+  },
   todayOther: () => openToday((UI.todayPick || 0) + 1),
   todayStart: (el) => { closeSheet(); startWorkout(+el.dataset.i); window.scrollTo(0, 0); },
   useTarget: (el) => {
@@ -2674,7 +2978,7 @@ const actions = {
   tab: (el) => { UI.tab = el.dataset.tab; if (UI.tab === 'week') UI.weekOf = weekStart(UI.date); render(); window.scrollTo(0, 0); },
   day: (el) => { UI.date = addDays(UI.date, +el.dataset.n); render(); },
   goToday: () => { UI.date = todayKey(); render(); },
-  gotoDate: (el) => { UI.date = el.dataset.k; if (el.dataset.to) UI.tab = el.dataset.to; else if (UI.tab === 'week') UI.tab = 'food'; render(); window.scrollTo(0, 0); },
+  gotoDate: (el) => { if (el.dataset.close) closeSheet(); UI.date = el.dataset.k; if (el.dataset.to) UI.tab = el.dataset.to; else if (UI.tab === 'week') UI.tab = 'food'; render(); window.scrollTo(0, 0); },
   week: (el) => { UI.weekOf = addDays(UI.weekOf, +el.dataset.n); render(); },
   addFood: (el) => openAddFood(el.dataset.meal),
   scan: () => openScan(),
@@ -2954,7 +3258,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { get S() { return S; }, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>

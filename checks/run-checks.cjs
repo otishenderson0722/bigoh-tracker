@@ -473,7 +473,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   // 18g. Phones that got the first version of the worksheet workouts are upgraded in place
   const mg = await page.evaluate(() => { const m = window.__bigoh.migrate({ tplAdded: true, split: [{ name: 'My day', exercises: ['A'] }, { name: 'Shoulders, Biceps & Triceps', exercises: ['Chair Dips (bench dips)'] }], workouts: { '2001-05-01': { day: 1, name: 'Shoulders, Biceps & Triceps', exercises: [] } } });
     return { names: m.split.map(x => x.name), n: m.split[1].exercises.length, v: m.tplV }; });
-  check('Old worksheet workouts are replaced in place by the exact sheet versions', mg.names[0] === 'My day' && mg.names[1] === 'Shoulders & Arms' && mg.n === 30 && mg.v === 2 && mg.names.length === 8, mg);
+  check('Old worksheet workouts are replaced in place by the exact sheet versions', mg.names[0] === 'My day' && mg.names[1] === 'Shoulders & Arms' && mg.n === 30 && mg.v === 2 && mg.names.length === 11, mg);
 
   // 18h. TRX rows: in the library, one-tap swap for pull-ups, and swap any exercise
   await page.evaluate(() => { const B = window.__bigoh; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.UI.tab = 'workout'; B.render(); });
@@ -693,6 +693,89 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.waitForTimeout(300);
   const ub = await page.evaluate(() => window.__bigoh.S.body[window.__bigoh.UI.date]);
   check('Opening a link with ?weight=…&rhr=… imports it', ub && ub.weight === 266.8 && ub.rhr === 56 && ub.steps === 10000 && ub.hrv === 44, ub);
+
+  // 30. Interval timer (Routine A on Saturday, Routine B on Sunday)
+  const ht = await page.evaluate(() => { const B = window.__bigoh; const sum = (a) => a.reduce((x, s) => x + s.sec, 0);
+    const a = B.hiitSteps('A', 'A2'), b = B.hiitSteps('B');
+    return { aSec: sum(a), aN: a.length, bSec: sum(b), bN: b.length, sprints: a.filter(s => s.kind === 'sprint').map(s => s.name), rec: a.filter(s => s.kind === 'rec').length,
+      warm: sum(a.filter(s => s.kind === 'warm')), cool: sum(a.filter(s => s.kind === 'cool')), b14: b[13].name,
+      v: ['2026-12-12', '2026-12-19', '2026-12-26', '2027-01-02'].map(B.hiitVariantFor) }; });
+  check('Routine A is 10 minutes: 2 min warm-up, 3 sprints of 20 s with 4 recovery moves of 30 s, 1 min cool-down', ht.aSec === 600 && ht.warm === 120 && ht.cool === 60 && ht.rec === 12 && ht.sprints.join('|') === 'Stationary lunges|Overhead swings|Side-to-side steps', ht);
+  check('Routine B is 14 moves of 30 s (7 minutes), ending with boxer bounce', ht.bSec === 420 && ht.bN === 14 && ht.b14 === 'Boxer bounce', ht);
+  check('Sprints rotate weekly A1, A2, A3, then back to A1', ht.v.join(',') === 'A1,A2,A3,A1', ht.v);
+  await page.evaluate(() => {
+    window.__wl = 0; window.__osc = 0;
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { window.__wl++; return { release: async () => { window.__wlOff = 1; }, addEventListener() {} }; } } });
+    const st = OscillatorNode.prototype.start; OscillatorNode.prototype.start = function (...a) { window.__osc++; return st.apply(this, a); };
+    const B = window.__bigoh; B.UI.date = '2026-12-12'; B.UI.tab = 'workout'; B.render(); });
+  check('Saturday: the Workout tab offers Routine A with this week’s sprints', (await page.textContent('[data-act=hiitOpen]')).includes('Saturday: Routine A (A1)'));
+  await page.click('[data-act=hiitOpen]');
+  check('The timer sheet lists all 22 moves of Routine A', (await page.$$('#sheet .card .small')).length === 23);
+  await page.click('#sheet [data-act=hiitOpen][data-v=A3]');
+  check('You can pick a different week (A3)', (await page.textContent('#hiitGo')).includes('A3'));
+  await page.click('#hiitGo');
+  await page.waitForTimeout(400);
+  check('Timer opens full screen with "Get ready" and the first move', await page.isVisible('#hiit') && (await page.textContent('#hxMove')).includes('Bodyweight squats'));
+  check('Timer asks the phone to keep the screen on (Wake Lock)', await page.evaluate(() => window.__wl) >= 1);
+  const osc0 = await page.evaluate(() => window.__osc);
+  await page.evaluate(() => { window.__bigoh.T.stepEnd = Date.now() - 10; });
+  await page.waitForTimeout(500);
+  check('After "get ready", it switches to warm-up: big move name, countdown and the next move', (await page.textContent('#hxMove')) === 'Bodyweight squats' && (await page.textContent('#hxTime')).trim() === '40' && (await page.textContent('#hxNext')).includes('Hip openers'), await page.textContent('#hiit'));
+  check('It beeps on the switch', (await page.evaluate(() => window.__osc)) > osc0);
+  for (let i = 0; i < 3; i++) { await page.evaluate(() => { window.__bigoh.T.stepEnd = Date.now() - 10; }); await page.waitForTimeout(300); }
+  check('Then the first sprint (A3: T-leg lifts), shown as SPRINT', (await page.textContent('#hxMove')) === 'T-leg lifts' && (await page.textContent('#hiit')).includes('SPRINT') && (await page.textContent('#hxNext')).includes('Knee plank hold'), await page.textContent('#hiit'));
+  await page.click('[data-act=hiitPause]');
+  const hp1 = await page.textContent('#hxTime'); await page.waitForTimeout(1300);
+  check('Pause stops the clock', (await page.textContent('#hxTime')) === hp1 && (await page.textContent('#hiit')).includes('PAUSED'));
+  await page.click('[data-act=hiitPause]');
+  await page.click('[data-act=hiitSkip][data-d="1"]');
+  check('Skip goes to the next move', (await page.textContent('#hxMove')) === 'Knee plank hold');
+  await page.evaluate(() => { const T = window.__bigoh.T; T.i = T.steps.length - 1; T.stepEnd = Date.now() - 10; });
+  await page.waitForTimeout(500);
+  check('At the end it says Done and saves the session to Saturday', (await page.textContent('#hiit')).includes('DONE') && (await page.evaluate(() => (window.__bigoh.S.hiit['2026-12-12'] || []).length)) === 1);
+  check('The screen is allowed to sleep again after the timer', await page.evaluate(() => window.__wlOff === 1));
+  await page.click('[data-act=hiitClose]');
+  check('Workout tab shows Routine A done', (await page.textContent('#view')).includes('✅ Routine A (A3)'));
+  // Sunday: Routine B, stopped early still counts as a part session
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.date = '2026-12-13'; B.render(); });
+  check('Sunday: the Workout tab offers Routine B', (await page.textContent('[data-act=hiitOpen]')).includes('Sunday: Routine B'));
+  await page.click('[data-act=hiitOpen]'); await page.click('#hiitGo'); await page.waitForTimeout(300);
+  await page.evaluate(() => { const T = window.__bigoh.T; T.stepEnd = Date.now() - 10; });
+  await page.waitForTimeout(300);
+  check('Routine B starts with squat punches, next bent-over delta pulls', (await page.textContent('#hxMove')) === 'Squat punches' && (await page.textContent('#hxNext')).includes('Bent-over delta pulls'));
+  await page.evaluate(() => { const T = window.__bigoh.T; T.i = 5; T.done = 150; T.stepEnd = Date.now() + 20000; });
+  await page.click('[data-act=hiitStop]'); await page.waitForTimeout(200);
+  const hb2 = await page.evaluate(() => window.__bigoh.S.hiit['2026-12-13']);
+  check('Stopping early saves it as part of a session', hb2 && hb2.length === 1 && hb2[0].r === 'B' && !hb2[0].full && hb2[0].sec >= 150, hb2);
+  await page.click('[data-act=hiitClose]');
+
+  // 31. 5-day lifting split by weekday
+  const sp = await page.evaluate(() => { const B = window.__bigoh; const f = (n) => B.S.split.find(x => x.name === n) || {};
+    return { ct: f('Chest & Triceps').days, lb: f('Legs & Biceps').days, bs: f('Back & Shoulders').days, mon: B.scheduledFor('2026-12-14'), thu: B.scheduledFor('2026-12-17'), wed: B.scheduledFor('2026-12-16'), sat: B.scheduledFor('2026-12-12'),
+      idx: B.S.split.findIndex(x => x.name === 'Chest & Triceps'), idxB: B.S.split.findIndex(x => x.name === 'Back & Shoulders') }; });
+  check('Split: chest & triceps Mon + Thu, legs & biceps Tue + Fri, back & shoulders Wed', String(sp.ct) === '1,4' && String(sp.lb) === '2,5' && String(sp.bs) === '3' && sp.mon === sp.idx && sp.thu === sp.idx && sp.wed === sp.idxB && sp.sat === -1, sp);
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.date = '2026-12-16'; B.render(); });
+  check('Wednesday: the Workout tab says "Wednesday is Back & Shoulders"', (await page.textContent('#view')).includes('Wednesday is Back & Shoulders'));
+  const nx2 = await page.evaluate(() => { const B = window.__bigoh; return B.S.split[B.nextRoutines('2026-12-16')[0]].name; });
+  check('Today’s workout picks the planned one for the day', nx2 === 'Back & Shoulders', nx2);
+  const mg2 = await page.evaluate(() => { const B = window.__bigoh; const m = B.migrate({ tplV: 2, split: [{ name: 'Chest & Triceps', exercises: ['My own move'] }], workouts: {} }); return m.split.map(x => x.name + ':' + (x.days || []).join('') + ':' + x.exercises[0]); });
+  check('A workout Otis already changed is kept (only the days are added)', mg2[0] === 'Chest & Triceps:14:My own move' && mg2.length === 3, mg2);
+  await page.click('#tabs >> text=More');
+  await page.click('summary >> text=Back & Shoulders');
+  await page.click('[data-act=splitDay][data-d="6"] >> visible=true');
+  check('In More, tapping a day adds it to a workout', await page.evaluate(() => String(window.__bigoh.S.split.find(x => x.name === 'Back & Shoulders').days)) === '3,6');
+  await page.click('[data-act=splitDay][data-d="6"] >> visible=true');
+
+  // 32. Calendar + weekly summary
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.date = '2026-12-12'; B.UI.tab = 'workout'; B.render(); });
+  await page.click('[data-act=calendar]');
+  const cal = await page.evaluate(() => { const d = [...document.querySelectorAll('.cal-d')]; const g = (n) => d.find(x => x.dataset.k === n); return { sat: g('2026-12-12') && g('2026-12-12').textContent, sun: g('2026-12-13') && g('2026-12-13').textContent }; });
+  check('Calendar marks the interval sessions on Saturday and Sunday', /⏱️/.test(cal.sat) && /⏱️/.test(cal.sun), cal);
+  await page.click('.cal-d[data-k="2026-12-13"]');
+  check('Tapping a calendar day opens it', await page.evaluate(() => window.__bigoh.UI.date === '2026-12-13' && !document.querySelector('#sheetWrap').classList.contains('open')));
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.weekOf = '2026-12-07'; B.UI.tab = 'week'; B.render(); });
+  const wkH = await page.textContent('#view');
+  check('Weekly summary shows Routine A and B done, and the lifting plan', wkH.includes('Routine A ✓ (A3)') && wkH.includes('Routine B ✓') && wkH.includes('your plan has 5'), wkH.slice(0, 600));
   await page.screenshot({ path: '/home/user/fittest/body3.png', fullPage: false });
   check('No script errors', errors.length === 0, errors);
   await browser.close();
