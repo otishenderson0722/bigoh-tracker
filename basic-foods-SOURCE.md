@@ -58,3 +58,4 @@ Underlying USDA data is public domain.
 
 `scripts/build.sh` re-exports the dataset from the live TempoLife database.
 - Added 'Salt, table' (USDA FDC 173468: 38,758 mg sodium per 100 g), which the source dataset lacked.
+- Added 'Chicken breast, plain, roasted or grilled, no skin' (same numbers as USDA SR 'Chicken, broilers or fryers, breast, meat only, cooked, roasted': 165 kcal, 31 g protein, 3.6 g fat, 74 mg sodium per 100 g), so plain cooked chicken is easy to find and isn't mixed up with deli chicken.

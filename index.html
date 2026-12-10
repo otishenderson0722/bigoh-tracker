@@ -534,11 +534,14 @@ function basicFood(b) {
   const perOz = Object.fromEntries(NUTS.map(n => [n.k, Math.round(num(per100[n.k]) * 0.2835 * 10) / 10]));
   return { name: b[0], brand: '', barcode: '', bases: [{ label: 'g', per: perG }, { label: 'oz (28 g)', per: perOz }], baseIdx: 0, amount: 100, servingGrams: 28.35 };
 }
+const PROCESSED = /\b(roll|deli|sliced|prepackaged|luncheon|lunchmeat|loaf|mesquite|fat-free|honey|glazed|breaded|fried|tenders|nuggets|patty|patties|bbq|rotisserie|sausage|frankfurter)\b/g;
 function basicSearch(q, n) {
   const words = String(q).toLowerCase().split(/[\s,]+/).filter(Boolean);
   if (!BASIC || !words.length) return [];
   const hits = BASIC.filter(b => words.every(w => b.lc.includes(w)));
-  const score = (b) => (b.lc.startsWith(words[0]) ? 0 : 100) + (/\braw\b/.test(b.lc) ? 0 : /\bcooked|roasted|grilled|baked|boiled\b/.test(b.lc) ? 5 : 20) + b.lc.length / 10;
+  // deli meat, breaded or fried versions go below the plain food unless the search asks for them
+  const extra = (b) => (b.lc.match(PROCESSED) || []).filter(w => !words.includes(w)).length ? 40 : 0;
+  const score = (b) => (b.lc.startsWith(words[0]) ? 0 : 100) + (/\braw\b/.test(b.lc) ? 0 : /\bcooked|roasted|grilled|baked|boiled\b/.test(b.lc) ? 5 : 20) + extra(b) - (/\bplain\b/.test(b.lc) ? 3 : 0) + b.lc.length / 10;
   return hits.sort((a, b) => score(a) - score(b)).slice(0, n);
 }
 let lastSugg = [];
@@ -563,6 +566,104 @@ async function showBasicResults(q) {
 }
 
 const foodKey = (f) => (f.barcode || '') + '|' + (f.name || '').toLowerCase() + '|' + (f.brand || '').toLowerCase();
+
+/* ----- swap a wrong food everywhere (e.g. deli chicken logged instead of plain chicken) ----- */
+let swapFrom = null;     // lower-case name of the wrong food while picking the right one
+let swapPick = null;     // the right food, while the confirm sheet is open
+let swapUndo = null;     // copy of the data from before the last swap
+const sameFood = (f, name) => (f.name || '').trim().toLowerCase() === name;
+// How many grams a logged entry was (null when it was logged in servings with no known weight)
+function gramsOf(e) {
+  const b = (e.bases || [])[e.baseIdx || 0] || (e.bases || [])[0]; if (!b) return null;
+  const a = num(e.amount);
+  if (b.label === 'g') return a;
+  if (/^oz\b/i.test(b.label)) return a * 28.35;
+  const m = /\(\s*(\d+(?:\.\d+)?)\s*g\s*\)/i.exec(b.label);
+  if (m) return a * +m[1];
+  if (num(e.servingGrams) > 0) return a * num(e.servingGrams);
+  return null;
+}
+// The right food in the same amount as the wrong one: same grams, or the same number of the same serving
+function swapInto(old, nf) {
+  const g = gramsOf(old), gi = nf.bases.findIndex(b => b.label === 'g');
+  const out = Object.assign(stripEntry(nf), { id: old.id, meal: old.meal });
+  if (g != null && gi >= 0) { out.baseIdx = gi; out.amount = r1(g); return out; }
+  const ob = old.bases[old.baseIdx || 0] || old.bases[0];
+  const si = nf.bases.findIndex(b => ob && b.label === ob.label);
+  if (si >= 0) { out.baseIdx = si; out.amount = old.amount; return out; }
+  return null;
+}
+function foodUses(name) {
+  let n = 0; const days = new Set();
+  for (const [k, list] of Object.entries(S.foods)) for (const e of list || []) if (sameFood(e, name)) { n++; days.add(k); }
+  return { n, days: days.size };
+}
+function swapPlan(name, nf) {
+  const p = { n: 0, days: new Set(), skip: 0, before: zeroNuts(), after: zeroNuts(), meals: 0, recipes: 0, favs: S.favorites.filter(f => sameFood(f, name)).length };
+  for (const [k, list] of Object.entries(S.foods)) for (const e of list || []) {
+    if (!sameFood(e, name)) continue;
+    const ne = swapInto(e, nf);
+    if (!ne) { p.skip++; continue; }
+    p.n++; p.days.add(k);
+    const a = entryTotals(e), b = entryTotals(ne);
+    for (const x of NUTS) { p.before[x.k] += a[x.k]; p.after[x.k] += b[x.k]; }
+  }
+  for (const m of S.meals) if (m.items.some(f => sameFood(f, name))) p.meals++;
+  for (const r of S.recipes) if (r.items.some(f => sameFood(f, name))) p.recipes++;
+  return p;
+}
+function applySwap(name, nf) {
+  swapUndo = JSON.parse(JSON.stringify({ foods: S.foods, meals: S.meals, recipes: S.recipes, favorites: S.favorites, recents: S.recents }));
+  let n = 0;
+  const fix = (list, keepId) => (list || []).map(e => {
+    if (!sameFood(e, name)) return e;
+    const ne = swapInto(e, nf); if (!ne) return e;
+    n++;
+    if (!keepId) { delete ne.id; if (e.meal == null) delete ne.meal; }
+    return ne;
+  });
+  for (const k of Object.keys(S.foods)) S.foods[k] = fix(S.foods[k], true);
+  const logged = n;
+  for (const m of S.meals) m.items = fix(m.items, false);
+  for (const r of S.recipes) r.items = fix(r.items, false);
+  const mem = stripEntry(nf), key = foodKey(mem);
+  const hadFav = S.favorites.some(f => sameFood(f, name));
+  S.favorites = S.favorites.filter(f => !sameFood(f, name) && foodKey(f) !== key);
+  if (hadFav) { S.favorites.push(mem); S.favorites.sort((a, b) => a.name.localeCompare(b.name)); }
+  S.recents = [mem].concat(S.recents.filter(f => !sameFood(f, name) && foodKey(f) !== key)).slice(0, 60);
+  save();
+  return logged;
+}
+function startSwap(name) {
+  const nm = String(name || '').trim(); if (!nm) return;
+  addTarget = null;
+  openAddFood(pendingMeal);
+  swapFrom = nm.toLowerCase();
+  const u = foodUses(swapFrom);
+  $('#sheet .sheethead').insertAdjacentHTML('afterend', `<div class="banner" id="swapBanner">🔁 Pick the <b>right</b> food below. Every “${esc(nm)}” you logged (${u.n} time${u.n === 1 ? '' : 's'}${u.days > 1 ? ' on ' + u.days + ' days' : ''}) will switch to it. The weight you ate stays the same. You’ll see the changes before anything is saved.</div>`);
+  $('#sheet h2').textContent = 'Swap a food';
+  // a good first search: the first two words of the wrong food (e.g. "chicken breast")
+  const q = nm.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).join(' ');
+  $('#q').value = q; showLocalResults(q);
+}
+function openSwapConfirm(nf) {
+  swapPick = nf;
+  const p = swapPlan(swapFrom, nf);
+  const oldName = (Object.values(S.foods).flat().find(e => e && sameFood(e, swapFrom)) || {}).name || swapFrom;
+  const line = (label, k, unit, d) => `<div class="row between"><span>${label}</span><span>${(d ? r1 : r0)(p.before[k])}${unit} → <b>${(d ? r1 : r0)(p.after[k])}${unit}</b></span></div>`;
+  const others = [p.meals ? p.meals + ' saved meal' + (p.meals > 1 ? 's' : '') : '', p.recipes ? p.recipes + ' recipe' + (p.recipes > 1 ? 's' : '') : '', p.favs ? 'your favorites' : ''].filter(Boolean);
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Swap a food</h2><button class="ghost" data-act="closeSheet">Cancel</button></div>
+    <div class="card"><div class="muted small">Change this</div><div class="bad"><b>${esc(oldName)}</b></div>
+      <div class="muted small" style="margin-top:8px">To this</div><div class="good"><b>${esc(nf.name)}</b></div></div>
+    ${p.n ? `<div class="card"><b>${p.n} logged food${p.n === 1 ? '' : 's'} on ${p.days.size} day${p.days.size === 1 ? '' : 's'} will change.</b> Same weight, new numbers. All those days added together:
+      <div class="spacer"></div>${line('Sodium', 'sodium', ' mg')}${line('Calories', 'cal', '')}${line('Protein', 'protein', ' g', 1)}${line('Fat', 'fat', ' g', 1)}${line('Carbs', 'carbs', ' g', 1)}</div>`
+      : `<div class="card">Nothing in your food log can change.</div>`}
+    ${others.length ? `<div class="muted small">It will also be fixed in ${others.join(', ')}.</div>` : ''}
+    ${p.skip ? `<div class="banner">${p.skip} of them ${p.skip === 1 ? 'was' : 'were'} logged in servings with no weight, so ${p.skip === 1 ? 'it stays' : 'they stay'} as ${p.skip === 1 ? 'it is' : 'they are'}. Tap ${p.skip === 1 ? 'it' : 'them'} on the Food tab to fix by hand.</div>` : ''}
+    <div class="spacer"></div>
+    ${p.n || others.length ? `<button class="primary big" data-act="swapApply">✅ Yes, change ${p.n ? 'all ' + p.n : 'it'}</button><div class="spacer"></div>` : ''}
+    <button class="big" data-act="swapBack">‹ Pick a different food</button>`);
+}
 
 /* Open Food Facts (free, no account) */
 const OFF_FIELDS = 'code,product_name,product_name_en,brands,serving_size,serving_quantity,nutriments';
@@ -629,7 +730,7 @@ async function searchOnline() {
 /* ----- confirm / edit a food ----- */
 let draft = null; // { food, entryId? }
 function openConfirm(food, entryId) {
-  draft = { food: JSON.parse(JSON.stringify(food)), entryId: entryId || null };
+  draft = { food: JSON.parse(JSON.stringify(food)), entryId: entryId || null, origName: food.name };
   const f = draft.food;
   f.baseIdx = f.baseIdx || 0;
   if (f.amount == null) f.amount = 1;
@@ -656,6 +757,7 @@ function openConfirm(food, entryId) {
     </details>
     <label class="row" style="color:var(--text);font-size:16px;margin:12px 0;${toRecipe ? 'display:none' : ''}"><input id="fFav" type="checkbox" style="width:22px;height:22px" ${isFav ? 'checked' : ''}> <span>⭐ Save to favorites</span></label>
     <button class="primary big" data-act="saveFood">${toRecipe ? 'Add to recipe' : entryId ? 'Save changes' : 'Add to ' + esc(meal)}</button>
+    ${entryId && !isBlankFood(f) ? `<div class="spacer"></div><button class="big" data-act="swapStart" data-n="${esc(f.name)}">🔁 Wrong food? Swap it everywhere</button>` : ''}
     ${entryId ? '<div class="spacer"></div><button class="danger big" data-act="deleteEntry">Delete this food</button>' : ''}`);
   const upd = () => { f.amount = num($('#fAmt').value); f.baseIdx = +$('#fBase').value; renderPerFields(); renderDraftTotal(); };
   $('#fAmt').addEventListener('input', upd);
@@ -2199,7 +2301,24 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-09 interval-timer';
+const APP_VERSION = '2026-12-09 swap-food';
+function openSwapList() {
+  const by = new Map();
+  for (const list of Object.values(S.foods)) for (const e of list || []) {
+    const k = (e.name || '').trim().toLowerCase(); if (!k) continue;
+    const x = by.get(k) || { name: e.name.trim(), n: 0 }; x.n++; by.set(k, x);
+  }
+  const all = [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Which food was wrong?</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <label>Find a food you logged</label><input id="swapQ" placeholder="e.g. chicken" autocomplete="off">
+    <div id="swapRows" class="card" style="margin-top:12px"></div>`);
+  const show = () => {
+    const q = $('#swapQ').value.trim().toLowerCase();
+    const rows = all.filter(x => !q || x.name.toLowerCase().includes(q));
+    $('#swapRows').innerHTML = rows.length ? rows.map(x => `<div class="item" data-act="swapStart" data-n="${esc(x.name)}"><div class="grow"><div class="name">${esc(x.name)}</div><div class="muted small">logged ${x.n} time${x.n === 1 ? '' : 's'}</div></div><div class="muted">›</div></div>`).join('') : '<div class="muted small">No logged food matches.</div>';
+  };
+  $('#swapQ').addEventListener('input', show); show();
+}
 function renderMore() {
   const g = S.settings.goals;
   const lb = S.settings.lastBackup;
@@ -2224,6 +2343,10 @@ function renderMore() {
     <div><label>Units</label><select id="units"><option value="lb" ${S.settings.units === 'lb' ? 'selected' : ''}>Pounds (lb)</option><option value="kg" ${S.settings.units === 'kg' ? 'selected' : ''}>Kilograms (kg)</option></select></div></div>
     <div class="spacer"></div><button class="primary big" data-act="saveGoals">Save goals</button>
   </div>
+
+  <div class="card"><h2>🔁 Fix a food everywhere</h2>
+    <div class="muted small">Logged the wrong food (like deli chicken instead of plain chicken)? Pick it, then pick the right food. Every day you logged it gets fixed at once.</div>
+    <div class="spacer"></div><button class="big" data-act="swapList">Pick a food to fix</button></div>
 
   <div class="card"><h2>🏋️ My workouts</h2>
     <div class="muted small">These show on the Workout tab. Do them in any order. One exercise per line.</div>
@@ -2712,7 +2835,7 @@ document.addEventListener('visibilitychange', () => {
    SHEET + RENDER + EVENTS
    ========================================================= */
 function openSheet(html) { stopScan(); $('#sheet').innerHTML = html; $('#sheetWrap').classList.add('open'); $('#sheet').scrollTop = 0; }
-function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; fixId = null; }
+function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; fixId = null; swapFrom = null; swapPick = null; }
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
 
 function render() {
@@ -2988,6 +3111,10 @@ const actions = {
     const i = +el.dataset.i;
     const f = el.dataset.src === 'fav' ? S.favorites[i] : el.dataset.src === 'rec' ? S.recents[i] : el.dataset.src === 'basic' ? (lastBasic[i] && basicFood(lastBasic[i])) : lastOnline[i];
     if (!f) return;
+    if (swapFrom) {
+      if (sameFood(f, swapFrom)) { toast('That is the same food. Pick the right one.'); return; }
+      const from = swapFrom; openSwapConfirm(JSON.parse(JSON.stringify(f))); swapFrom = from; return;
+    }
     const pick = Object.assign({}, f, { meal: pendingMeal });
     const old = fixId && (S.foods[UI.date] || []).find(x => x.id === fixId);
     if (old) { // keep the weight from the blank entry it replaces
@@ -3067,6 +3194,18 @@ const actions = {
     const q = $('#q'); q.value = e.name; showLocalResults(e.name);
     $('#results').insertAdjacentHTML('afterbegin', `<div class="banner">“${esc(e.name)}” was saved with no numbers. Pick the matching food below and it will replace it. <button class="ghost" data-act="editEntryId" data-id="${e.id}">Or type the numbers myself</button></div>`);
   },
+  swapStart: (el) => { const n = el.dataset.n || (draft && draft.origName) || ''; closeSheet(); startSwap(n); },
+  swapBack: () => { const n = swapFrom; closeSheet(); startSwap(n); },
+  swapApply: () => {
+    if (!swapFrom || !swapPick) return;
+    const nf = swapPick, n = applySwap(swapFrom, nf);
+    openSheet(`<div class="sheethead"><h2 style="margin:0">Done ✅</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+      <div class="card">Changed ${n} logged food${n === 1 ? '' : 's'} to <b>${esc(nf.name)}</b>. Your daily totals and weekly summary use the new numbers now.</div>
+      <button class="big" data-act="swapUndo">↩️ Undo</button><div class="spacer"></div><button class="primary big" data-act="closeSheet">Close</button>`);
+    swapFrom = null; swapPick = null; render();
+  },
+  swapUndo: () => { if (!swapUndo) return; Object.assign(S, swapUndo); swapUndo = null; save(); closeSheet(); render(); toast('Undone. Everything is back the way it was.'); },
+  swapList: () => openSwapList(),
   editEntryId: (el) => { const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id); if (e) openConfirm(e, e.id); },
   saveFood: () => saveDraft(),
   addGrams: () => {
@@ -3258,7 +3397,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { get S() { return S; }, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>
