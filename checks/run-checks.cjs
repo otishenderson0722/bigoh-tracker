@@ -813,6 +813,22 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Picking one from the list opens the swap screen', await page.isVisible('#swapBanner'));
   await page.click('[data-act=closeSheet] >> visible=true');
 
+  // Repeat a past workout
+  const rpt = await page.evaluate(() => { const B = window.__bigoh, S = B.S; const d = new Date(); d.setDate(d.getDate() - 5);
+    const past = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const t = new Date(); const today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    delete S.workouts[today];
+    S.workouts[past] = { day: null, name: 'Saturday pump', notes: 'felt good', rpe: 8, score: 77, exercises: [{ name: 'Dumbbell Bench Press', sets: [{ w: 60, r: 10 }, { w: 60, r: 9 }] }, { name: 'TRX Row', was: 'Pull-ups', sets: [{ w: '', r: 12 }] }] };
+    B.UI.date = today; B.UI.tab = 'workout'; B.render(); return { past, today }; });
+  check('Recent workouts list has a 🔁 Repeat button', await page.isVisible(`[data-act=repeatWorkout][data-k="${rpt.past}"]`));
+  await page.click('[data-act=gotoDate][data-k="' + rpt.past + '"]');
+  check('A past workout shows "Repeat this workout today"', await page.isVisible('#view >> text=Repeat this workout today'));
+  await page.click('#view [data-act=repeatWorkout]');
+  const rw = await page.evaluate((r) => { const B = window.__bigoh; return { date: B.UI.date, w: B.S.workouts[r.today], src: B.S.workouts[r.past] }; }, rpt);
+  check('Repeat copies exercises, sets, weights and reps into today (not notes or score)', rw.date === rpt.today && rw.w.name === 'Saturday pump' && rw.w.exercises.length === 2 && rw.w.exercises[0].sets.map(s => s.w + 'x' + s.r).join() === '60x10,60x9' && rw.w.exercises[1].was === 'Pull-ups' && rw.w.exercises[1].sets[0].r === 12 && !rw.w.notes && !rw.w.score && !rw.w.rpe, rw.w);
+  await page.fill('[data-set=w][data-ei="0"][data-si="0"]', '65'); await page.dispatchEvent('[data-set=w][data-ei="0"][data-si="0"]', 'input');
+  check('Changing today\u2019s copy leaves the old workout as it was', await page.evaluate((r) => { const S = window.__bigoh.S; return String(S.workouts[r.today].exercises[0].sets[0].w) === '65' && S.workouts[r.past].exercises[0].sets[0].w === 60; }, rpt));
+  await page.evaluate((r) => { const S = window.__bigoh.S; delete S.workouts[r.today]; delete S.workouts[r.past]; window.__bigoh.render(); }, rpt);
   // Recipe batches: weights in grams, live totals, cooked weight optional, copy for the next batch
   await page.evaluate(() => {
     const S = window.__bigoh.S, g = (cal, p, c, f) => ({ label: 'g', per: { cal: cal / 100, protein: p / 100, carbs: c / 100, fat: f / 100, fiber: 0, sugar: 0, sodium: 0 } });
