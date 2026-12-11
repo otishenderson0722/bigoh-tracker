@@ -512,7 +512,8 @@ function showLocalResults(q) {
     }).join('')}</div>`;
     h += `<div class="card" style="margin-top:12px"><div class="row between"><h3>🍲 Recipes</h3><button class="ghost" data-act="newRecipe">＋ Build a recipe</button></div>${recs2.length ? recs2.map(([r, i]) => {
       const f = recipeFood(r);
-      return `<div class="item" data-act="pickRecipe" data-i="${i}"><div class="grow"><div class="name">${esc(r.name)}</div><div class="muted small">makes ${r1(num(r.servings))} servings</div></div><div class="right small"><b>${r0(f.bases[0].per.cal)}</b> cal/serving</div></div>`;
+      const g = f.bases.find(b => b.label === 'g');
+      return `<div class="item" data-act="pickRecipe" data-i="${i}"><div class="grow"><div class="name">${esc(r.name)}</div><div class="muted small">${g ? 'log by grams eaten' : 'makes ' + r1(num(r.servings)) + ' servings'}</div></div><div class="right small">${g ? `<b>${r0(g.per.cal * 100)}</b> cal/100 g` : `<b>${r0(f.bases[0].per.cal)}</b> cal/serving`}</div></div>`;
     }).join('') : '<div class="muted small" style="margin-top:6px">Make a recipe once (like chili or a protein shake) and log a serving with one tap.</div>'}</div>`;
   }
   h += `<div class="card" style="margin-top:12px"><h3>⭐ Favorites</h3>`;
@@ -2393,7 +2394,7 @@ function renderMore() {
     ${S.meals.length ? S.meals.map((m, i) => `<div class="item"><div class="grow">${esc(m.name)}<div class="muted small">${m.items.length} foods</div></div><button class="icon" data-act="delMeal" data-i="${i}">✕</button></div>`).join('') : '<div class="muted small">Save one from the ••• button next to any meal on the Food tab.</div>'}
   </div>
   <div class="card"><div class="row between"><h2 style="margin:0">🍲 Recipes (${S.recipes.length})</h2><button class="ghost" data-act="newRecipe">＋ New</button></div>
-    ${S.recipes.length ? S.recipes.map((r, i) => `<div class="item" data-act="editRecipe" data-i="${i}"><div class="grow">${esc(r.name)}<div class="muted small">${r.items.length} ingredients · ${r1(num(r.servings))} servings · tap to edit</div></div></div>`).join('') : '<div class="muted small" style="margin-top:6px">None yet.</div>'}
+    ${S.recipes.length ? S.recipes.map((r, i) => `<div class="item" data-act="editRecipe" data-i="${i}"><div class="grow">${esc(r.name)}<div class="muted small">${r.items.length} ingredients${recipeBatchGrams(r) ? ' · ' + r0(recipeBatchGrams(r)) + ' g batch' : ''} · tap to edit or copy</div></div></div>`).join('') : '<div class="muted small" style="margin-top:6px">None yet.</div>'}
   </div>
 
   <div class="card"><h2>📱 Put this app on your Home Screen</h2>
@@ -2514,38 +2515,77 @@ function recipeTotals(r) {
   for (const f of r.items) { const x = entryTotals(f); for (const n of NUTS) t[n.k] += x[n.k]; }
   return t;
 }
+// Grams of one ingredient, when known (weighed in grams, or a serving with a known weight)
+function ingGrams(f) {
+  const b = f.bases[f.baseIdx] || f.bases[0];
+  if (b.label === 'g') return num(f.amount);
+  return num(f.servingGrams) > 0 ? num(f.amount) * num(f.servingGrams) : null;
+}
+// Sum of the ingredient weights (raw), or null if any ingredient has no weight
+function recipeRawGrams(r) {
+  if (!r.items.length) return null;
+  let g = 0;
+  for (const f of r.items) { const x = ingGrams(f); if (x == null) return null; g += x; }
+  return g > 0 ? g : null;
+}
+// The batch weight used for logging by grams: the weighed finished batch, else the ingredients added up
+function recipeBatchGrams(r) { return num(r.totalGrams) > 0 ? num(r.totalGrams) : recipeRawGrams(r); }
 function recipeFood(r) {
-  const t = recipeTotals(r), sv = num(r.servings) > 0 ? num(r.servings) : 1, tg = num(r.totalGrams);
+  const t = recipeTotals(r), sv = num(r.servings) > 0 ? num(r.servings) : 1, tg = recipeBatchGrams(r);
   const per = Object.fromEntries(NUTS.map(n => [n.k, Math.round(t[n.k] / sv * 10) / 10]));
   const bases = [{ label: `serving (1/${r1(sv)} of recipe)`, per }];
   const f = { name: r.name, brand: 'Recipe', barcode: '', recipeId: r.id, bases, baseIdx: 0, amount: 1 };
-  if (tg > 0) { // weighed the whole cooked pot: log your portion in grams
+  if (tg > 0) { // know the batch weight: log your portion in grams
     bases.push({ label: 'g', per: Object.fromEntries(NUTS.map(n => [n.k, Math.round(t[n.k] / tg * 10000) / 10000])) });
     f.servingGrams = Math.round(tg / sv);
     if (S.settings.preferGrams !== false) { f.baseIdx = 1; f.amount = f.servingGrams; }
   }
   return f;
 }
+const nutLine = (t, d) => `protein ${r1(t.protein / d)}g · carbs ${r1(t.carbs / d)}g · fat ${r1(t.fat / d)}g · fiber ${r1(t.fiber / d)}g · sugar ${r1(t.sugar / d)}g · sodium ${r0(t.sodium / d)}mg`;
+function recipeSummaryHtml(r) {
+  const t = recipeTotals(r), sv = num(r.servings) > 0 ? num(r.servings) : 1, raw = recipeRawGrams(r), tg = recipeBatchGrams(r);
+  return `<div class="row between"><b>Whole batch</b><b>${r0(t.cal)} cal</b></div>
+      <div class="muted small">Whole batch: ${nutLine(t, 1)}</div>
+      ${raw ? `<div class="muted small" style="margin-top:4px">Ingredients add up to <b>${r0(raw)} g</b>.${num(r.totalGrams) > 0 ? ` Using your weighed batch: <b>${r0(num(r.totalGrams))} g</b>.` : ''}</div>` : ''}
+      ${tg ? `<div class="row between" style="margin-top:8px"><b>Per 100 g</b><b class="good">${r0(t.cal / tg * 100)} cal</b></div>
+      <div class="muted small">Per 100 g: ${nutLine(t, tg / 100)}</div>` : ''}
+      ${sv !== 1 || !tg ? `<div class="row between" style="margin-top:8px"><b>Per serving${tg ? ` (${r0(tg / sv)} g)` : ''}</b><b class="good">${r0(t.cal / sv)} cal</b></div>
+      <div class="muted small">Per serving: ${nutLine(t, sv)}</div>` : ''}`;
+}
 let recipeDraft = null;
 function openRecipe() {
   addTarget = 'recipe';
-  const r = recipeDraft, t = recipeTotals(r), sv = num(r.servings) > 0 ? num(r.servings) : 1;
+  const r = recipeDraft, raw = recipeRawGrams(r);
+  const saved = S.recipes.some(x => x.id === r.id);
+  const ph = (rw) => rw ? 'Leave blank to use ' + r0(rw) + ' g' : 'Weigh the bowl, then subtract the empty bowl';
   openSheet(`<div class="sheethead"><h2 style="margin:0">🍲 Recipe</h2><button class="ghost" data-act="closeSheet">Close</button></div>
-    <label>Recipe name</label><input id="rName" value="${esc(r.name)}" placeholder="e.g. Turkey chili">
-    <label>How many servings does it make?</label><input id="rServ" type="number" inputmode="decimal" step="any" value="${esc(r.servings)}">
-    <label>⚖️ Weight of the whole cooked recipe in grams (optional)</label><input id="rTotalG" type="number" inputmode="decimal" step="any" value="${esc(r.totalGrams || '')}" placeholder="Weigh the pot, then subtract the empty pot">
-    <div class="muted small">Fill this in to log your portion by weighing it on your kitchen scale.</div>
+    <label>Recipe name</label><input id="rName" value="${esc(r.name)}" placeholder="e.g. Chicken salad">
     <div class="card" style="margin-top:12px"><h3>Ingredients (${r.items.length})</h3>
-      ${r.items.length ? r.items.map((f, i) => `<div class="item"><div class="grow"><div class="name">${esc(f.name)}</div><div class="muted small">${esc(amountLabel(f))}</div></div><div class="small">${r0(entryTotals(f).cal)} cal</div><button class="icon" data-act="recipeDelIng" data-i="${i}" aria-label="Remove">✕</button></div>`).join('') : '<div class="muted small" style="margin-top:6px">Add each ingredient with the amount for the whole pot.</div>'}
+      ${r.items.length ? '<div class="muted small">Type a new weight in any box. The totals change as you type.</div>' + r.items.map((f, i) => { const b = f.bases[f.baseIdx] || f.bases[0]; return `<div class="item"><div class="grow"><div class="name">${esc(f.name)}</div><div class="muted small" id="ingCal${i}">${r0(entryTotals(f).cal)} cal</div></div><input class="ingAmt" data-i="${i}" type="number" inputmode="decimal" step="any" value="${esc(r1(num(f.amount)))}" aria-label="Amount of ${esc(f.name)}" style="width:86px;margin:0"><span class="small" style="min-width:22px">${b.label === 'g' ? 'g' : esc(b.label)}</span><button class="icon" data-act="recipeDelIng" data-i="${i}" aria-label="Remove">✕</button></div>`; }).join('') : '<div class="muted small" style="margin-top:6px">Add each ingredient with its weight for the whole batch (weigh it on your kitchen scale).</div>'}
       <button class="primary" style="margin-top:8px;width:100%" data-act="recipeAddIng">＋ Add ingredient (search, scan, or type)</button></div>
-    <div class="card"><div class="row between"><b>Whole recipe</b><b>${r0(t.cal)} cal</b></div>
-      <div class="row between" style="margin-top:4px"><b>Per serving</b><b class="good">${r0(t.cal / sv)} cal</b></div>
-      <div class="muted small">Per serving: protein ${r1(t.protein / sv)}g · carbs ${r1(t.carbs / sv)}g · fat ${r1(t.fat / sv)}g · fiber ${r1(t.fiber / sv)}g · sugar ${r1(t.sugar / sv)}g · sodium ${r0(t.sodium / sv)}mg</div></div>
+    <label>⚖️ Weight of the whole finished batch in grams (optional)</label><input id="rTotalG" type="number" inputmode="decimal" step="any" value="${esc(r.totalGrams || '')}" placeholder="${ph(raw)}">
+    <div class="muted small">Only needed if cooking changed the weight (water cooks off). Weigh the full bowl or pot, then subtract the empty one.</div>
+    <label>How many servings does it make? (optional)</label><input id="rServ" type="number" inputmode="decimal" step="any" value="${esc(r.servings)}">
+    <div class="card" style="margin-top:12px" id="rSum">${recipeSummaryHtml(r)}</div>
     <button class="primary big" data-act="saveRecipe">Save recipe</button>
-    ${S.recipes.some(x => x.id === r.id) ? '<div class="spacer"></div><button class="danger big" data-act="deleteRecipe">Delete recipe</button>' : ''}`);
+    ${saved ? '<div class="spacer"></div><button class="big" data-act="copyRecipe">📋 Copy for a new batch</button><div class="muted small" style="margin-top:4px">Makes a copy with the same ingredients and today’s date, so you only change the weights. Foods you already logged keep their numbers.</div>' : ''}
+    ${saved ? '<div class="spacer"></div><button class="danger big" data-act="deleteRecipe">Delete recipe</button>' : ''}`);
+  const refresh = () => { $('#rSum').innerHTML = recipeSummaryHtml(r); $('#rTotalG').placeholder = ph(recipeRawGrams(r)); };
   $('#rName').addEventListener('input', () => { r.name = $('#rName').value; });
-  $('#rServ').addEventListener('change', () => { r.servings = num($('#rServ').value); openRecipe(); });
-  $('#rTotalG').addEventListener('input', () => { r.totalGrams = num($('#rTotalG').value) || null; });
+  $('#rServ').addEventListener('input', () => { r.servings = num($('#rServ').value); refresh(); });
+  $('#rServ').addEventListener('change', () => { r.servings = num($('#rServ').value); refresh(); });
+  $('#rTotalG').addEventListener('input', () => { r.totalGrams = num($('#rTotalG').value) || null; refresh(); });
+  $$('.ingAmt').forEach(inp => inp.addEventListener('input', () => {
+    const f = r.items[+inp.dataset.i]; f.amount = num(inp.value);
+    $('#ingCal' + inp.dataset.i).textContent = r0(entryTotals(f).cal) + ' cal'; refresh();
+  }));
+}
+// Name for a copied batch: "Chicken salad (Dec 11)"
+function batchName(name) {
+  const base = String(name || 'Recipe').replace(/\s*\((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}\)\s*$/, '');
+  const d = new Date(todayKey() + 'T12:00:00');
+  return `${base} (${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`;
 }
 
 /* =========================================================
@@ -2929,8 +2969,16 @@ const actions = {
   backToRecipe: () => openRecipe(),
   recipeAddIng: () => { addTarget = 'recipe'; openAddFood(); },
   recipeDelIng: (el) => { recipeDraft.items.splice(+el.dataset.i, 1); openRecipe(); },
+  copyRecipe: () => {
+    const src = S.recipes.find(x => x.id === recipeDraft.id) || recipeDraft;
+    recipeDraft = JSON.parse(JSON.stringify(src));
+    recipeDraft.id = uid(); recipeDraft.name = batchName(src.name); recipeDraft.totalGrams = null;
+    openRecipe(); toast('Copied. Change the weights, then Save.');
+  },
   saveRecipe: () => {
-    const r = recipeDraft; r.name = ($('#rName').value || '').trim(); r.servings = num($('#rServ').value); r.totalGrams = num($('#rTotalG').value) || null;
+    $$('.ingAmt').forEach(inp => { const f = recipeDraft.items[+inp.dataset.i]; if (f) f.amount = num(inp.value); });
+    if (recipeDraft.items.some(f => !(num(f.amount) > 0))) { toast('Each ingredient needs a weight above 0'); return; }
+    const r = recipeDraft; r.name = ($('#rName').value || '').trim(); r.servings = num($('#rServ').value) > 0 ? num($('#rServ').value) : 1; r.totalGrams = num($('#rTotalG').value) || null;
     if (!r.name) { toast('Give the recipe a name'); return; }
     if (!r.items.length) { toast('Add at least one ingredient'); return; }
     if (r.servings <= 0) { toast('Enter how many servings it makes'); return; }
@@ -3412,7 +3460,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>

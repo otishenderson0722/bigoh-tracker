@@ -829,6 +829,40 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.fill('[data-set=w][data-ei="0"][data-si="0"]', '65'); await page.dispatchEvent('[data-set=w][data-ei="0"][data-si="0"]', 'input');
   check('Changing today\u2019s copy leaves the old workout as it was', await page.evaluate((r) => { const S = window.__bigoh.S; return String(S.workouts[r.today].exercises[0].sets[0].w) === '65' && S.workouts[r.past].exercises[0].sets[0].w === 60; }, rpt));
   await page.evaluate((r) => { const S = window.__bigoh.S; delete S.workouts[r.today]; delete S.workouts[r.past]; window.__bigoh.render(); }, rpt);
+  // Recipe batches: weights in grams, live totals, cooked weight optional, copy for the next batch
+  await page.evaluate(() => {
+    const S = window.__bigoh.S, g = (cal, p, c, f) => ({ label: 'g', per: { cal: cal / 100, protein: p / 100, carbs: c / 100, fat: f / 100, fiber: 0, sugar: 0, sodium: 0 } });
+    const ing = (name, amt, b) => ({ name, brand: '', barcode: '', bases: [b], baseIdx: 0, amount: amt, manual: false, servingGrams: null });
+    S.recipes = S.recipes.filter(r => r.id !== 'cs1');
+    S.recipes.push({ id: 'cs1', name: 'Chicken salad', servings: 1, totalGrams: null, items: [ing('Chicken', 500, g(150, 30, 0, 3)), ing('Greek yogurt', 100, g(60, 10, 4, 0))] });
+    S.recipes.sort((a, b) => a.name.localeCompare(b.name)); window.__bigoh.render();
+  });
+  const cs0 = await page.evaluate(() => { const B = window.__bigoh, r = B.S.recipes.find(x => x.id === 'cs1'); return { g: B.recipeBatchGrams(r), f: B.recipeFood(r) }; });
+  check('Recipe with no cooked weight uses the ingredients added up (600 g) and logs in grams', cs0.g === 600 && cs0.f.bases[cs0.f.baseIdx].label === 'g' && Math.abs(cs0.f.bases[1].per.cal * 100 - 135) < 0.1, cs0);
+  await page.click('#tabs >> text=More');
+  await page.click('[data-act=editRecipe] >> text=Chicken salad');
+  check('Recipe screen shows each ingredient weight in a box, and per 100 g numbers', (await page.$$eval('.ingAmt', e => e.map(x => x.value))).join(',') === '500,100' && (await page.textContent('#rSum')).includes('Per 100 g'), await page.textContent('#rSum'));
+  await page.fill('.ingAmt[data-i="0"]', '600'); await page.dispatchEvent('.ingAmt[data-i="0"]', 'input');
+  check('Changing chicken to 600 g updates the whole batch to 960 cal right away', (await page.textContent('#rSum')).includes('960 cal') && (await page.textContent('#rSum')).includes('700 g'), await page.textContent('#rSum'));
+  await page.fill('#rTotalG', '480'); await page.dispatchEvent('#rTotalG', 'input');
+  check('Typing a finished weight of 480 g makes it 200 cal per 100 g', (await page.textContent('#rSum')).includes('200 cal'), await page.textContent('#rSum'));
+  await page.click('[data-act=saveRecipe]');
+  await page.click('[data-act=editRecipe] >> text=Chicken salad');
+  await page.click('[data-act=copyRecipe]');
+  const cpy = await page.evaluate(() => ({ name: document.querySelector('#rName').value, tg: document.querySelector('#rTotalG').value, amts: [...document.querySelectorAll('.ingAmt')].map(x => x.value).join(','), want: window.__bigoh.batchName('Chicken salad') }));
+  check('"Copy for a new batch" keeps the ingredients and weights, adds the date, clears the finished weight', cpy.name === cpy.want && /\(\w{3} \d+\)$/.test(cpy.name) && cpy.tg === '' && cpy.amts === '600,100', cpy);
+  await page.fill('.ingAmt[data-i="0"]', '516'); await page.dispatchEvent('.ingAmt[data-i="0"]', 'input');
+  await page.click('[data-act=saveRecipe]');
+  const both = await page.evaluate(() => window.__bigoh.S.recipes.filter(r => r.name.startsWith('Chicken salad')).map(r => r.name + ':' + r.items[0].amount + ':' + (r.totalGrams || '')));
+  check('Old batch stays as it was, new batch saved with its own weights', both.length === 2 && both.includes('Chicken salad:600:480') && both.some(x => x.endsWith(':516:')), both);
+  await page.click('#tabs >> text=Food');
+  const cBefore = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  await page.click('[data-act=addFood] >> nth=0');
+  await page.click('[data-act=pickRecipe] >> text=Chicken salad (');
+  await page.fill('#fAmt', '200'); await page.dispatchEvent('#fAmt', 'input');
+  await page.click('[data-act=saveFood]');
+  const cAfter = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
+  check('Logging 200 g of the new batch (516 g chicken + 100 g yogurt = 834 cal / 616 g) adds 271 cal', Math.round(cAfter - cBefore) === 271, { cBefore, cAfter });
 
   check('No script errors', errors.length === 0, errors);
   await browser.close();
