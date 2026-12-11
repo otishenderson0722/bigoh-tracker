@@ -1616,12 +1616,13 @@ function renderWorkout() {
       <div class="muted small" style="margin-top:8px">Add, change or delete workouts in the More tab.</div></div>`;
     // recent history
     const keys = Object.keys(S.workouts).filter(x => x <= todayKey()).sort().reverse().slice(0, 8);
-    if (keys.length) h += `<div class="card"><h2>Recent workouts</h2>${keys.map(x => `<div class="item" data-act="gotoDate" data-k="${x}"><div class="grow">${esc(S.workouts[x].name)}</div><div class="muted small">${niceDate(x)}</div></div>`).join('')}</div>`;
+    if (keys.length) h += `<div class="card"><h2>Recent workouts</h2><div class="muted small">Tap 🔁 Repeat to do one again with the same weights and reps.</div>${keys.map(x => `<div class="item"><div class="grow" data-act="gotoDate" data-k="${x}" style="cursor:pointer">${esc(S.workouts[x].name)}<div class="muted small">${niceDate(x)}</div></div>${x !== k ? `<button class="ghost" data-act="repeatWorkout" data-k="${x}">🔁 Repeat</button>` : ''}</div>`).join('')}</div>`;
     return h;
   }
   let vol = 0, sets = 0;
   for (const ex of w.exercises) for (const s of ex.sets) { if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); } }
   h += `<button class="ghost" style="margin-bottom:6px" data-act="backToList">‹ Back to workouts</button>
+  ${k < todayKey() ? `<button class="primary big" style="margin-bottom:10px" data-act="repeatWorkout" data-k="${k}">🔁 Repeat this workout today<br><span class="small">Same exercises, sets, weights and reps. Change anything you need.</span></button>` : ''}
   <div class="card"><div class="row between"><h2 style="margin:0">${esc(w.name)}</h2><button class="ghost" data-act="renameWorkout">Rename</button></div>
     <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div></div>`;
   if (w.score) h += scoreCard(evalWorkout(k));
@@ -1780,6 +1781,19 @@ function startWorkout(i) {
   save(); render();
 }
 
+/* Repeat a past workout: copy its exercises, sets, weights and reps into today's workout */
+function repeatWorkout(from) {
+  const src = S.workouts[from], k = todayKey(); if (!src || from === k) return;
+  const cur = S.workouts[k];
+  if (cur) {
+    const logged = cur.exercises.some(e => e.sets.some(st => st.r !== '' && st.r != null || st.w !== '' && st.w != null));
+    if (!confirm(logged ? 'You already logged sets today ("' + cur.name + '"). Replace them with this workout?' : 'Replace today’s "' + cur.name + '" with this workout?')) return;
+  }
+  S.workouts[k] = { day: src.day != null && S.split[src.day] ? src.day : null, name: src.name, notes: '', startedAt: Date.now(),
+    exercises: (src.exercises || []).map(e => Object.assign({ name: e.name, sets: (e.sets.length ? e.sets : [{ w: '', r: '' }]).map(st => ({ w: st.w ?? '', r: st.r ?? '' })) }, e.was ? { was: e.was } : {})) };
+  save(); UI.date = k; UI.tab = 'workout'; render(); window.scrollTo(0, 0);
+  toast('Copied from ' + shortDate(from) + '. Change any set that was different.');
+}
 function updateWorkoutStats() {
   const w = S.workouts[UI.date]; if (!w || !$('#wStats')) return;
   let vol = 0, sets = 0;
@@ -2301,7 +2315,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-09 swap-food';
+const APP_VERSION = '2026-12-11 repeat-workout';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
@@ -3025,6 +3039,7 @@ const actions = {
     ex.sets.forEach((s, si) => { const ts = t.sets[Math.min(si, t.sets.length - 1)]; if ((s.w === '' || s.w == null) && (s.r === '' || s.r == null)) { s.w = ts.w; s.r = ts.r; } });
     save(); render(); toast('Filled in. Change any set that was different.');
   },
+  repeatWorkout: (el) => repeatWorkout(el.dataset.k),
   backToList: () => {
     const k = UI.date, w = S.workouts[k]; if (!w) return;
     const logged = w.exercises.some(e => e.sets.some(st => st.r !== '' && st.r != null || st.w !== '' && st.w != null));
