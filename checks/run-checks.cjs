@@ -317,7 +317,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Recipe shows 1200 cal whole, 300 cal per serving', rtxt.includes('1200 cal') && rtxt.includes('300 cal'), rtxt.slice(0, 400));
   await page.click('[data-act=saveRecipe]');
   await page.click('[data-act=addFood] >> nth=0');
-  await page.click('[data-act=pickRecipe]');
+  await page.click('[data-act=pickRecipe] >> text=Turkey chili');
   const rdef = await page.evaluate(() => ({ base: document.querySelector('#fBase').selectedOptions[0].textContent, amt: document.querySelector('#fAmt').value }));
   check('Recipe with a weighed pot (1000 g, 4 servings) starts at a 250 g portion', rdef.base === 'grams' && rdef.amt === '250', rdef);
   await page.click('[data-act=saveFood]');
@@ -863,6 +863,21 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.click('[data-act=saveFood]');
   const cAfter = await page.evaluate(() => window.__bigoh.dayTotals(window.__bigoh.UI.date).cal);
   check('Logging 200 g of the new batch (516 g chicken + 100 g yogurt = 834 cal / 616 g) adds 271 cal', Math.round(cAfter - cBefore) === 271, { cBefore, cAfter });
+
+  // Built-in recipe Claude made (healthier Cajun pasta): there once, and a deleted one stays deleted
+  const cj = await page.evaluate(() => {
+    const B = window.__bigoh, r = B.S.recipes.find(x => x.id === 'cajun-pasta-lite-v1');
+    if (!r) return null;
+    const f = B.recipeFood(r), per = f.bases[0].per;
+    const again = B.migrate(JSON.parse(JSON.stringify(Object.assign({}, B.S, { recipes: B.S.recipes.filter(x => x.id !== r.id) }))));
+    const old = B.migrate({ recipes: [] });
+    return { n: r.items.length, sv: r.servings, cal: Math.round(per.cal), p: Math.round(per.protein), na: Math.round(per.sodium), deletedStays: !again.recipes.some(x => x.id === r.id), oldBackupGetsIt: old.recipes.some(x => x.id === r.id) };
+  });
+  check('Healthier Cajun pasta recipe is in the recipe list: 6 servings, about 567 cal and 47 g protein each', cj && cj.sv === 6 && cj.cal === 567 && cj.p === 47, cj);
+  check('Deleting the Cajun pasta recipe keeps it deleted; an older backup gets it added', cj && cj.deletedStays && cj.oldBackupGetsIt, cj);
+  await page.click('[data-act=addFood] >> nth=0');
+  check('Cajun pasta shows under Recipes when adding food', (await page.textContent('#sheet')).includes('Hot Links & Shrimp Cajun Pasta (healthier)'));
+  await page.click('[data-act=closeSheet] >> nth=0');
 
   check('No script errors', errors.length === 0, errors);
   await browser.close();
