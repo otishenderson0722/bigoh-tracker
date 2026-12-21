@@ -267,6 +267,37 @@ function save() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(saveTimer); Store.save(S); } });
 
+/* Recipes Claude built for Otis, added once each (S.starters keeps the ids, so a deleted one never comes back).
+   Each ingredient: [name, grams, cal, protein, carbs, fat, fiber, sugar, sodium] with numbers per 100 g. */
+const STARTER_RECIPES = [
+  { id: 'cajun-pasta-lite-v1', name: 'Hot Links & Shrimp Cajun Pasta (healthier)', servings: 6, items: [
+    ['Olive oil (1 tsp, to sear)', 4.5, 884, 0, 0, 100, 0, 0, 2],
+    ['Chicken andouille sausage (4 links)', 336, 202, 20.2, 2.4, 11.9, 0, 1.2, 869],
+    ['Shrimp, raw, peeled (40 large)', 520, 85, 20.1, 0, 0.5, 0, 0, 119],
+    ['Red bell pepper (1 large)', 150, 26, 1, 6, 0.3, 2.1, 4.2, 4],
+    ['Onion (1 medium)', 110, 40, 1.1, 9.3, 0.1, 1.7, 4.2, 4],
+    ['Spinach (3 cups)', 85, 23, 2.9, 3.6, 0.4, 2.2, 0.4, 79],
+    ['Evaporated skim milk (1 cup)', 255, 78, 7.6, 11.4, 0.2, 0, 11.4, 115],
+    ['Plain nonfat Greek yogurt (1/2 cup)', 120, 59, 10.2, 3.6, 0.4, 0, 3.2, 36],
+    ['Chipotle sauce: sugar-free BBQ sauce (3/4 cup sauce used)', 112, 33, 0, 6.7, 0, 0, 0, 633],
+    ['Chipotle sauce: canola oil (2 1/2 tbsp in the batch)', 10.5, 884, 0, 0, 100, 0, 0, 0],
+    ['Chipotle sauce: lemon juice', 25, 22, 0.4, 6.9, 0.2, 0.3, 2.5, 1],
+    ['Chipotle sauce: Dijon mustard', 6.5, 60, 3.7, 5.8, 3.3, 4, 0.9, 1104],
+    ['Chipotle sauce: chipotle pepper in adobo', 6, 74, 2.9, 8.8, 2.9, 5.9, 5.9, 706],
+    ['Chipotle sauce: red chili flakes', 6.5, 318, 12, 56.6, 17.3, 27.2, 10.3, 30],
+    ['Salt (1/4 tsp)', 1.5, 0, 0, 0, 0, 0, 0, 38758],
+    ['Whole wheat penne, dry (1 lb)', 454, 352, 13.9, 73.4, 2.9, 9.2, 2.7, 6],
+    ['Parmesan, grated (1/4 cup)', 25, 420, 28.4, 13.9, 27.8, 0, 0.1, 1804],
+  ] },
+];
+function starterRecipe(t) {
+  const items = t.items.map(([name, grams, ...v]) => {
+    const per = Object.fromEntries(NUTS.map((n, i) => [n.k, Math.round(num(v[i]) / 100 * 10000) / 10000]));
+    return { name, brand: '', barcode: '', bases: [{ label: 'g', per }], baseIdx: 0, amount: grams, manual: false, servingGrams: null };
+  });
+  return { id: t.id, name: t.name, servings: t.servings, totalGrams: null, items };
+}
+
 function migrate(s) {
   const d = defaultState();
   s = Object.assign(d, s || {});
@@ -294,6 +325,13 @@ function migrate(s) {
     }
     s.splitV = 1;
   }
+  if (!Array.isArray(s.starters)) s.starters = [];
+  for (const t of STARTER_RECIPES) {
+    if (s.starters.includes(t.id)) continue;
+    if (!s.recipes.some(r => r.id === t.id || r.name === t.name)) s.recipes.push(starterRecipe(t));
+    s.starters.push(t.id);
+  }
+  s.recipes.sort((a, b) => a.name.localeCompare(b.name));
   return s;
 }
 
@@ -2316,7 +2354,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-11 repeat-workout';
+const APP_VERSION = '2026-12-21 cajun-pasta-recipe';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
