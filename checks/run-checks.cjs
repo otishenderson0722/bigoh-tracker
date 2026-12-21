@@ -881,6 +881,31 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Cajun pasta shows under Recipes when adding food', (await page.textContent('#sheet')).includes('Hot Links & Shrimp Cajun Pasta (healthier)'));
   await page.click('[data-act=closeSheet] >> nth=0');
 
+  // Two weight workouts on one day (morning + afternoon)
+  await page.evaluate(() => { const B = window.__bigoh, k = B.UI.date; Reflect.deleteProperty(B.S.workouts, k); Reflect.deleteProperty(B.S.workouts, k + '~2'); B.UI.slot = 1; B.UI.tab = 'workout'; B.render(); window.scrollTo(0, 0); });
+  await page.click('[data-act=startWorkout][data-i="-1"]');
+  await page.evaluate(() => { const B = window.__bigoh, w = B.S.workouts[B.UI.date]; w.name = 'Chest AM'; w.exercises = [{ name: 'Dumbbell Bench Press', sets: [{ w: 60, r: 10 }] }]; B.render(); });
+  check('A finished workout shows "Add a 2nd workout today"', await page.isVisible('#addSecond'));
+  await page.click('#addSecond');
+  check('2nd workout shows its own pick list, with buttons to switch between the two', await page.isVisible('text=Pick your 2nd workout') && await page.isVisible('#slotBar >> text=1st workout: Chest AM'));
+  await page.click('[data-act=startWorkout][data-i="-1"]');
+  const twoW = await page.evaluate(() => { const B = window.__bigoh, k = B.UI.date; const w2 = B.S.workouts[k + '~2']; w2.name = 'Triceps PM'; w2.exercises = [{ name: 'Bench Dips', sets: [{ w: '', r: 15 }] }]; B.render(); return { am: B.S.workouts[k] && B.S.workouts[k].name, pm: w2.name, slot: B.UI.slot }; });
+  check('Morning workout stays saved while the 2nd one is logged', twoW.am === 'Chest AM' && twoW.pm === 'Triceps PM' && twoW.slot === 2, twoW);
+  await page.click('#slotBar [data-n="1"]');
+  check('Switching back shows the morning workout', await page.isVisible('h2 >> text=Chest AM'));
+  await page.click('#slotBar [data-n="2"]');
+  await page.click('[data-act=finishWorkout]');
+  check('The 2nd workout gets its own score', await page.evaluate(() => { const B = window.__bigoh; return B.S.workouts[B.UI.date + '~2'].score > 0 && !B.S.workouts[B.UI.date].score; }));
+  const dayTwoWk = await page.evaluate(() => { const B = window.__bigoh; const W = B.weekData(B.weekStart(B.UI.date)); return W.workouts.map(x => x.w.name); });
+  check('Weekly summary counts both workouts', dayTwoWk.includes("Chest AM") && dayTwoWk.includes("Triceps PM"), dayTwoWk);
+  const bkTwo = await page.evaluate(() => { const B = window.__bigoh; const m = B.migrate(JSON.parse(JSON.stringify(B.S))); return !!m.workouts[B.UI.date + '~2']; });
+  check("Backup and restore keep the 2nd workout", bkTwo);
+  await page.evaluate(() => { window.confirm = () => true; });
+  await page.click('[data-act=deleteWorkout]');
+  const delTwo = await page.evaluate(() => { const B = window.__bigoh, k = B.UI.date; return { am: !!B.S.workouts[k], pm: !!B.S.workouts[k + '~2'], slot: B.UI.slot }; });
+  check('Deleting the 2nd workout keeps the morning one', delTwo.am && !delTwo.pm && delTwo.slot === 1, delTwo);
+  await page.evaluate(() => { const B = window.__bigoh; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.render(); });
+
   check('No script errors', errors.length === 0, errors);
   await browser.close();
   const fails = results.filter(r => !r.ok).length;

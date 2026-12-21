@@ -190,7 +190,7 @@ function defaultState() {
     favorites: [],   // [food]
     recents: [],     // [food]
     split: JSON.parse(JSON.stringify(DEFAULT_SPLIT)),
-    workouts: {},    // 'YYYY-MM-DD' -> { day, name, exercises: [{name, sets:[{w, r}]}] }
+    workouts: {},    // 'YYYY-MM-DD' (or 'YYYY-MM-DD~2' for a 2nd workout that day) -> { day, name, exercises: [{name, sets:[{w, r}]}] }
     body: {},        // 'YYYY-MM-DD' -> { weight, hrv, rhr }
     supps: [],       // vitamins/supplements: [{id, name, dose, time, off}]
     places: [],      // where you run: [{name, ft}] (altitude in feet)
@@ -351,11 +351,11 @@ const fmt = (n, k) => k === 'cal' || k === 'sodium' ? String(r0(n)) : String(r1(
 function dkey(d) { // local date, not UTC
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
-function parseKey(k) { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
+function parseKey(k) { const [y, m, d] = String(k).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); }
 function addDays(k, n) { const d = parseKey(k); d.setDate(d.getDate() + n); return dkey(d); }
 const todayKey = () => dkey(new Date());
 function niceDate(k, opts) {
-  const t = todayKey();
+  const t = todayKey(); k = String(k).slice(0, 10);
   if (k === t) return 'Today';
   if (k === addDays(t, -1)) return 'Yesterday';
   return parseKey(k).toLocaleDateString(undefined, opts || { weekday: 'short', month: 'short', day: 'numeric' });
@@ -369,7 +369,12 @@ function toast(msg) {
 }
 
 /* ---------------- UI state ---------------- */
-const UI = { tab: 'food', date: todayKey(), chart: 'weight', range: 30, weekOf: weekStart(todayKey()) };
+// A 2nd workout on the same day is saved under 'YYYY-MM-DD~2' in S.workouts (same shape, so old backups still restore).
+const wkKey = (k, slot) => (slot === 2 ? k + '~2' : k);
+const curWK = () => wkKey(UI.date, UI.slot);
+const isSecond = (k) => String(k).endsWith('~2');
+const dayWorkouts = (d) => [d, d + '~2'].filter(x => S.workouts[x]);
+const UI = { tab: 'food', date: todayKey(), slot: 1, chart: 'weight', range: 30, weekOf: weekStart(todayKey()) };
 
 /* =========================================================
    FOOD
@@ -1037,7 +1042,7 @@ function nextRoutines(k) {
     .sort((a, b) => ((S.split[b].days || []).includes(parseKey(k).getDay()) ? 1 : 0) - ((S.split[a].days || []).includes(parseKey(k).getDay()) ? 1 : 0));
 }
 function openToday(pick) {
-  const k = UI.date, order = nextRoutines(k);
+  const k = curWK(), order = nextRoutines(k);
   if (!order.length) { toast('Add a workout first (More tab).'); return; }
   UI.todayPick = ((pick || 0) % order.length + order.length) % order.length;
   const i = order[UI.todayPick], d = S.split[i];
@@ -1314,7 +1319,7 @@ function hiitClose() {
 // ---- calendar: a month with a mark on every day you trained
 function dayMarks(d) {
   const m = [];
-  if (S.workouts[d]) m.push('🏋️');
+  if (dayWorkouts(d).length) m.push('🏋️'.repeat(dayWorkouts(d).length));
   if ((S.hiit[d] || []).length) m.push('⏱️');
   if ((S.runs[d] || []).length) m.push(act(S.runs[d][0].type).icon || '🏃');
   return m;
@@ -1330,7 +1335,7 @@ function openCalendar(mk) {
   for (let d = 1; d <= days; d++) {
     const k = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const m = dayMarks(k); if (m.length) active++;
-    if (S.workouts[k]) lifts++; ints += (S.hiit[k] || []).length; cardio += (S.runs[k] || []).length;
+    lifts += dayWorkouts(k).length; ints += (S.hiit[k] || []).length; cardio += (S.runs[k] || []).length;
     const plan = k > t ? planFor(k) : '';
     cells += `<div class="cal-d ${k === t ? 'today' : ''} ${m.length ? 'done' : ''}" data-act="gotoDate" data-k="${k}" data-to="workout" data-close="1"><div class="cal-n">${d}</div><div class="cal-m">${m.join('')}${!m.length && plan ? `<span class="cal-p">${plan}</span>` : ''}</div></div>`;
   }
@@ -1639,34 +1644,42 @@ function openRunRate(r) {
     <button class="big" data-act="runEdit" data-id="${r.id}">✏️ Edit this ${esc(a.noun === 'boxing session' ? 'session' : a.noun)}</button>`);
 }
 
+function slotBar(k) {
+  if (UI.slot !== 2 && !S.workouts[k + '~2']) return '';
+  const b = (n, label) => `<button class="${UI.slot === n ? 'primary' : ''}" style="flex:1" data-act="slot" data-n="${n}">${label}</button>`;
+  return `<div class="row" id="slotBar" style="gap:8px;margin-bottom:12px">${b(1, '1st workout' + (S.workouts[k] ? ': ' + esc(S.workouts[k].name) : ''))}${b(2, '2nd workout' + (S.workouts[k + '~2'] ? ': ' + esc(S.workouts[k + '~2'].name) : ''))}</div>`;
+}
 function renderWorkout() {
   const k = UI.date;
-  const w = S.workouts[k];
-  const si = w ? -1 : scheduledFor(k);
-  let h = dateBar();
+  if (UI.slot === 2 && !S.workouts[k] && !S.workouts[k + '~2']) UI.slot = 1;
+  const two = UI.slot === 2, wk = curWK();
+  const w = S.workouts[wk];
+  const si = w || two ? -1 : scheduledFor(k);
+  let h = dateBar() + slotBar(k);
   if (si >= 0) h += `<button class="primary big" style="margin-bottom:12px" data-act="openRoutine" data-i="${si}">📅 ${esc(parseKey(k).toLocaleDateString(undefined, { weekday: 'long' }))} is <b>${esc(S.split[si].name)}</b><br><span class="small">${S.split[si].exercises.length} exercises${lastRoutineDate(si) ? ' · last done ' + esc(niceDate(lastRoutineDate(si), { month: 'short', day: 'numeric' })) : ''} · tap to start</span></button>`;
-  h += hiitCard(k) + runsCard(k) + quickCard(k);
+  if (!two) h += hiitCard(k) + runsCard(k) + quickCard(k);
   if (!w) {
-    const last = lastWorkoutBefore(k);
-    h += `<div class="card"><h2>Pick a workout</h2><div class="muted small" style="margin-bottom:8px">Any order, any day.${last ? ' Last time: <b>' + esc(last.name) + '</b>.' : ''}</div>
-      ${S.split.length ? (() => { const nx = nextRoutines(k)[0]; return nx != null ? `<button class="primary big" style="margin-bottom:8px" data-act="todayOpen">🎯 Today's workout<br><span class="small">Next up: ${esc(S.split[nx].name)}, with a target for each exercise</span></button>` : ''; })() : ''}
+    const last = lastWorkoutBefore(wk);
+    h += `<div class="card"><h2>${two ? 'Pick your 2nd workout' : 'Pick a workout'}</h2><div class="muted small" style="margin-bottom:8px">Any order, any day.${last ? ' Last time: <b>' + esc(last.name) + '</b>.' : ''}</div>
+      ${S.split.length ? (() => { const nx = nextRoutines(wk)[0]; return nx != null ? `<button class="primary big" style="margin-bottom:8px" data-act="todayOpen">🎯 Today's workout<br><span class="small">Next up: ${esc(S.split[nx].name)}, with a target for each exercise</span></button>` : ''; })() : ''}
       <button class="big" style="margin-bottom:8px" data-act="buildOwn">🧩 Build my own (pick muscles)</button>
       ${S.split.map((d, i) => { const ld = lastRoutineDate(i); return `<button class="big" style="margin-bottom:8px;text-align:left" data-act="openRoutine" data-i="${i}"><b>${esc(d.name)}</b>${(d.days || []).length ? ` <span class="small" style="color:var(--blue)">${esc(daysText(d.days))}</span>` : ''}<br><span class="muted small">${d.sheet ? d.exercises.length + ' moves, like the sheet' : d.exercises.length + ' exercises'}${ld ? ' · last done ' + esc(niceDate(ld, { month: 'short', day: 'numeric' })) : ''}</span></button>`; }).join('')}
       <button class="big" data-act="startWorkout" data-i="-1">Blank workout (add exercises as you go)</button>
       <div class="spacer"></div><button class="big" data-act="library">📚 Browse the exercise library</button>
       <div class="muted small" style="margin-top:8px">Add, change or delete workouts in the More tab.</div></div>`;
     // recent history
-    const keys = Object.keys(S.workouts).filter(x => x <= todayKey()).sort().reverse().slice(0, 8);
-    if (keys.length) h += `<div class="card"><h2>Recent workouts</h2><div class="muted small">Tap 🔁 Repeat to do one again with the same weights and reps.</div>${keys.map(x => `<div class="item"><div class="grow" data-act="gotoDate" data-k="${x}" style="cursor:pointer">${esc(S.workouts[x].name)}<div class="muted small">${niceDate(x)}</div></div>${x !== k ? `<button class="ghost" data-act="repeatWorkout" data-k="${x}">🔁 Repeat</button>` : ''}</div>`).join('')}</div>`;
+    const keys = Object.keys(S.workouts).filter(x => x.slice(0, 10) <= todayKey()).sort().reverse().slice(0, 8);
+    if (keys.length) h += `<div class="card"><h2>Recent workouts</h2><div class="muted small">Tap 🔁 Repeat to do one again with the same weights and reps.</div>${keys.map(x => `<div class="item"><div class="grow" data-act="gotoDate" data-k="${x}" style="cursor:pointer">${esc(S.workouts[x].name)}<div class="muted small">${niceDate(x)}${isSecond(x) ? ' · 2nd workout' : ''}</div></div>${x !== wk ? `<button class="ghost" data-act="repeatWorkout" data-k="${x}">🔁 Repeat</button>` : ''}</div>`).join('')}</div>`;
     return h;
   }
   let vol = 0, sets = 0;
   for (const ex of w.exercises) for (const s of ex.sets) { if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); } }
   h += `<button class="ghost" style="margin-bottom:6px" data-act="backToList">‹ Back to workouts</button>
-  ${k < todayKey() ? `<button class="primary big" style="margin-bottom:10px" data-act="repeatWorkout" data-k="${k}">🔁 Repeat this workout today<br><span class="small">Same exercises, sets, weights and reps. Change anything you need.</span></button>` : ''}
+  ${k < todayKey() ? `<button class="primary big" style="margin-bottom:10px" data-act="repeatWorkout" data-k="${wk}">🔁 Repeat this workout today<br><span class="small">Same exercises, sets, weights and reps. Change anything you need.</span></button>` : ''}
   <div class="card"><div class="row between"><h2 style="margin:0">${esc(w.name)}</h2><button class="ghost" data-act="renameWorkout">Rename</button></div>
-    <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div></div>`;
-  if (w.score) h += scoreCard(evalWorkout(k));
+    <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div>
+    ${!two && !S.workouts[k + '~2'] ? `<button class="big" id="addSecond" style="margin-top:10px" data-act="slot" data-n="2">➕ Add a 2nd workout ${k === todayKey() ? 'today' : 'this day'}<br><span class="small">For an afternoon session. This one stays saved.</span></button>` : ''}</div>`;
+  if (w.score) h += scoreCard(evalWorkout(wk));
   const rd = readiness(k);
   w.exercises.forEach((ex, ei) => {
     const occ = occOf(w.exercises, ei);
@@ -1813,7 +1826,7 @@ function startWorkout(i) {
   if (i >= 0) { name = S.split[i].name; exercises = S.split[i].exercises.slice(); }
   const defSets = i >= 0 && S.split[i].sets ? S.split[i].sets : 3;
   const sheet = i >= 0 && S.split[i].sheet;
-  S.workouts[k] = { day: i >= 0 ? i : null, name, notes: '', startedAt: Date.now(), exercises: exercises.map(n0 => {
+  S.workouts[curWK()] = { day: i >= 0 ? i : null, name, notes: '', startedAt: Date.now(), exercises: exercises.map(n0 => {
     const n = swapName(n0);
     const last = lastSetsFor(n, k);
     const count = sheet ? 1 : last ? last.sets.length : defSets;
@@ -1824,7 +1837,8 @@ function startWorkout(i) {
 
 /* Repeat a past workout: copy its exercises, sets, weights and reps into today's workout */
 function repeatWorkout(from) {
-  const src = S.workouts[from], k = todayKey(); if (!src || from === k) return;
+  const t = todayKey(); if (UI.date !== t) UI.slot = 1;
+  const src = S.workouts[from], k = wkKey(t, UI.slot); if (!src || from === k) return;
   const cur = S.workouts[k];
   if (cur) {
     const logged = cur.exercises.some(e => e.sets.some(st => st.r !== '' && st.r != null || st.w !== '' && st.w != null));
@@ -1832,11 +1846,11 @@ function repeatWorkout(from) {
   }
   S.workouts[k] = { day: src.day != null && S.split[src.day] ? src.day : null, name: src.name, notes: '', startedAt: Date.now(),
     exercises: (src.exercises || []).map(e => Object.assign({ name: e.name, sets: (e.sets.length ? e.sets : [{ w: '', r: '' }]).map(st => ({ w: st.w ?? '', r: st.r ?? '' })) }, e.was ? { was: e.was } : {})) };
-  save(); UI.date = k; UI.tab = 'workout'; render(); window.scrollTo(0, 0);
+  save(); UI.date = t; UI.tab = 'workout'; render(); window.scrollTo(0, 0);
   toast('Copied from ' + shortDate(from) + '. Change any set that was different.');
 }
 function updateWorkoutStats() {
-  const w = S.workouts[UI.date]; if (!w || !$('#wStats')) return;
+  const w = S.workouts[curWK()]; if (!w || !$('#wStats')) return;
   let vol = 0, sets = 0;
   for (const ex of w.exercises) for (const s of ex.sets) { if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); } }
   $('#wStats').textContent = `${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume`;
@@ -2257,7 +2271,7 @@ function weekData(ws) {
   const totals = logged.map(d => ({ d, t: dayTotals(d) }));
   const avg = {};
   for (const n of NUTS) avg[n.k] = avgOf(totals.map(x => x.t[n.k]));
-  const workouts = days.filter(d => S.workouts[d]).map(d => ({ d, w: S.workouts[d] }));
+  const workouts = days.flatMap(d => dayWorkouts(d).map(x => ({ d, x, w: S.workouts[x] })));
   const wAvg = avgOf(series('weight', ws, days[6]).map(p => p.v));
   const hrv = avgOf(series('hrv', ws, days[6]).map(p => p.v));
   const rhr = avgOf(series('rhr', ws, days[6]).map(p => p.v));
@@ -2336,9 +2350,9 @@ function renderWeek() {
   }).join('')}</div>`;
 
   // workouts
-  h += `<div class="card"><h2>Workouts</h2>${W.workouts.length ? W.workouts.map(({ d, w }) => {
+  h += `<div class="card"><h2>Workouts</h2>${W.workouts.length ? W.workouts.map(({ d, x, w }) => {
     let sets = 0, vol = 0; for (const ex of w.exercises) for (const s of ex.sets) if (num(s.r) > 0) { sets++; vol += num(s.w) * num(s.r); }
-    return `<div class="item" data-act="gotoDate" data-k="${d}" data-to="workout"><div class="grow">${esc(w.name)}<div class="muted small">${sets} sets · ${r0(vol).toLocaleString()} ${u} volume</div></div><div class="muted small">${parseKey(d).toLocaleDateString(undefined, { weekday: 'short' })}</div></div>`;
+    return `<div class="item" data-act="gotoDate" data-k="${x}" data-to="workout"><div class="grow">${esc(w.name)}${isSecond(x) ? ' <span class="small" style="color:var(--blue)">2nd</span>' : ''}<div class="muted small">${sets} sets · ${r0(vol).toLocaleString()} ${u} volume</div></div><div class="muted small">${parseKey(d).toLocaleDateString(undefined, { weekday: 'short' })}</div></div>`;
   }).join('') : '<div class="muted small">No lifting workouts logged.</div>'}
     ${W.hiit.map(x => `<div class="item" data-act="gotoDate" data-k="${x.d}" data-to="workout"><div class="grow">⏱️ ${esc(hiitLabel(x))}<div class="muted small">${fmtDur(x.sec)}${x.full ? ', full session' : ', part of a session'}</div></div><div class="muted small">${parseKey(x.d).toLocaleDateString(undefined, { weekday: 'short' })}</div></div>`).join('')}
     <div class="spacer"></div><button class="big" data-act="calendar">📅 Workout calendar</button></div>`;
@@ -2356,7 +2370,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-21 banza-pasta';
+const APP_VERSION = '2026-12-21 second-workout';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
@@ -2513,7 +2527,7 @@ function streak(has) {
   return n;
 }
 function workoutWeeks() {
-  const cnt = (w) => Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter(d => S.workouts[d]).length;
+  const cnt = (w) => Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter(d => dayWorkouts(d).length).length;
   let ws = weekStart(todayKey()), n = 0;
   if (cnt(ws) >= 4) n++;
   ws = addDays(ws, -7);
@@ -2525,7 +2539,7 @@ function todayCard() {
   const items = [
     ['Weigh-in', S.body[k] && S.body[k].weight != null, 'body'],
     ['Log food', (S.foods[k] || []).length > 0, 'food'],
-    ['Workout', !!S.workouts[k] || hiitDone(k).length > 0, 'workout'],
+    ['Workout', dayWorkouts(k).length > 0 || hiitDone(k).length > 0, 'workout'],
     ['Water goal', wg > 0 && num(S.water[k]) >= wg, 'food'],
   ];
   if (activeSupps().length) items.push(['Vitamins', suppsDone(k), 'supps']);
@@ -2758,7 +2772,7 @@ function trxFor(name) {
 const swapName = (n) => (S.swaps && S.swaps[n]) || n;
 function applySwaps(names) { return names.map(swapName); }
 function openSwap(ei) {
-  const ex = S.workouts[UI.date].exercises[ei];
+  const ex = S.workouts[curWK()].exercises[ei];
   const orig = ex.was || ex.name;
   const t = trxFor(orig);
   const ideas = [t, ...(/push-up/i.test(orig) ? ['TRX Chest Press'] : []), ...(/curl/i.test(orig) ? ['TRX Bicep Curl'] : []), ...(/tricep/i.test(orig) ? ['TRX Triceps Extension'] : []), ...(/shoulder|fly|flys/i.test(orig) ? ['TRX Y-Fly', 'TRX High Row'] : [])].filter(Boolean);
@@ -2771,7 +2785,7 @@ function openSwap(ei) {
     ${S.swaps && S.swaps[orig] ? `<div class="spacer"></div><button class="ghost" data-act="swapForget" data-n="${esc(orig)}">Stop swapping ${esc(orig)}</button>` : ''}`);
 }
 function doSwap(ei, newName, always) {
-  const w = S.workouts[UI.date], ex = w.exercises[ei];
+  const w = S.workouts[curWK()], ex = w.exercises[ei];
   const orig = ex.was || ex.name;
   S.swaps = S.swaps || {};
   if (always) S.swaps[orig] = newName;
@@ -2824,7 +2838,7 @@ function showExercise(id) {
   else if (lib.mode === 'workout') btns = `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to this workout</button>`;
   else if (lib.mode === 'split') btns = `<button class="primary big" data-act="libAddSplit" data-id="${esc(e.id)}" data-day="${lib.day}">Add to ${esc(S.split[lib.day].name)}</button>`;
   else {
-    if (S.workouts[UI.date] && lib.mode !== 'view') btns += `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to ${UI.date === todayKey() ? "today's" : 'this'} workout</button><div class="spacer"></div>`;
+    if (S.workouts[curWK()] && lib.mode !== 'view') btns += `<button class="primary big" data-act="libAddWorkout" data-id="${esc(e.id)}">Add to ${UI.date === todayKey() ? "today's" : 'this'} workout</button><div class="spacer"></div>`;
     btns += `<label>Add to one of my workouts</label><div class="row"><select id="libDay">${S.split.map((d, i) => `<option value="${i}">${esc(d.name)}</option>`).join('')}</select><button data-act="libAddSplit" data-id="${esc(e.id)}">Add</button></div>`;
   }
   openSheet(`<div class="sheethead"><button class="ghost" data-act="libBack">‹ Back</button><button class="ghost" data-act="closeSheet">Close</button></div>
@@ -3056,7 +3070,7 @@ const actions = {
   libBack: () => renderLibShell(),
   libMore: () => { lib.shown += 40; listLib(); },
   libAddWorkout: (el) => {
-    const e = EX.find(x => x.id === el.dataset.id), w = S.workouts[UI.date]; if (!e || !w) return;
+    const e = EX.find(x => x.id === el.dataset.id), w = S.workouts[curWK()]; if (!e || !w) return;
     w.exercises.push({ name: e.n, exId: e.id, sets: newSetsFor(e.n) });
     save(); closeSheet(); render(); toast('Added ' + e.n);
   },
@@ -3084,10 +3098,11 @@ const actions = {
     const { i, names } = UI.pickSel; if (!names.length) return;
     const d = S.split[i], k = UI.date;
     const ordered = [...new Set(d.exercises)].filter(n => names.includes(n));
-    S.workouts[k] = { day: i, name: d.name + ' (my pick)', notes: '', startedAt: Date.now(), exercises: ordered.map(n0 => { const n = swapName(n0); const last = lastSetsFor(n, k); return { name: n, ...(n !== n0 ? { was: n0 } : {}), sets: Array.from({ length: last && last.sets.length > 1 ? last.sets.length : 3 }, () => ({ w: '', r: '' })) }; }) };
+    S.workouts[curWK()] = { day: i, name: d.name + ' (my pick)', notes: '', startedAt: Date.now(), exercises: ordered.map(n0 => { const n = swapName(n0); const last = lastSetsFor(n, k); return { name: n, ...(n !== n0 ? { was: n0 } : {}), sets: Array.from({ length: last && last.sets.length > 1 ? last.sets.length : 3 }, () => ({ w: '', r: '' })) }; }) };
     UI.pickSel = null; save(); closeSheet(); render(); window.scrollTo(0, 0);
   },
   todayOpen: () => openToday(0),
+  slot: (el) => { UI.slot = +el.dataset.n; render(); window.scrollTo(0, 0); },
   hiitOpen: (el) => openHiit(el.dataset.r || '', el.dataset.v || ''),
   hiitStart: (el) => hiitStart(el.dataset.r, el.dataset.v),
   hiitPause: () => {
@@ -3122,14 +3137,14 @@ const actions = {
   todayOther: () => openToday((UI.todayPick || 0) + 1),
   todayStart: (el) => { closeSheet(); startWorkout(+el.dataset.i); window.scrollTo(0, 0); },
   useTarget: (el) => {
-    const k = UI.date, w = S.workouts[k], ei = +el.dataset.ei, ex = w && w.exercises[ei]; if (!ex) return;
+    const k = UI.date, w = S.workouts[curWK()], ei = +el.dataset.ei, ex = w && w.exercises[ei]; if (!ex) return;
     const rd = readiness(k), t = targetFor(ex.name, k, occOf(w.exercises, ei), rd && rd.tired); if (!t) return;
     ex.sets.forEach((s, si) => { const ts = t.sets[Math.min(si, t.sets.length - 1)]; if ((s.w === '' || s.w == null) && (s.r === '' || s.r == null)) { s.w = ts.w; s.r = ts.r; } });
     save(); render(); toast('Filled in. Change any set that was different.');
   },
   repeatWorkout: (el) => repeatWorkout(el.dataset.k),
   backToList: () => {
-    const k = UI.date, w = S.workouts[k]; if (!w) return;
+    const k = curWK(), w = S.workouts[k]; if (!w) return;
     const logged = w.exercises.some(e => e.sets.some(st => st.r !== '' && st.r != null || st.w !== '' && st.w != null));
     if (logged && !confirm('Go back to the workout list? The sets you typed for this workout will be removed.')) return;
     delete S.workouts[k]; save(); render(); window.scrollTo(0, 0);
@@ -3151,7 +3166,7 @@ const actions = {
   runEdit: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunForm(r); },
   runHistory: () => openRunHistory(),
   runRate: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunRate(r); },
-  runGo: (el) => { closeSheet(); UI.date = el.dataset.k; UI.tab = 'workout'; render(); window.scrollTo(0, 0); },
+  runGo: (el) => { closeSheet(); UI.date = el.dataset.k; UI.slot = 1; UI.tab = 'workout'; render(); window.scrollTo(0, 0); },
   rnTimeClear: () => { ['rnH', 'rnM', 'rnS'].forEach(id => { $('#' + id).value = ''; }); $('#rnM').focus(); $('#rnM').dispatchEvent(new Event('input')); },
   runSave: (el) => {
     const v = (id) => { const x = $('#' + id).value.trim(); return x === '' ? null : num(x); };
@@ -3185,7 +3200,7 @@ const actions = {
   ownPer: (el) => { UI.own.per = +el.dataset.n; openBuildOwn(); },
   ownStart: () => {
     const list = buildOwn(UI.own.groups, UI.own.per), k = UI.date;
-    S.workouts[k] = { day: null, name: UI.own.groups.join(', '), notes: '', startedAt: Date.now(), exercises: list.map(n0 => { const n = swapName(n0); return Object.assign({ name: n, sets: newSetsFor(n) }, n !== n0 ? { was: n0 } : {}); }) };
+    S.workouts[curWK()] = { day: null, name: UI.own.groups.join(', '), notes: '', startedAt: Date.now(), exercises: list.map(n0 => { const n = swapName(n0); return Object.assign({ name: n, sets: newSetsFor(n) }, n !== n0 ? { was: n0 } : {}); }) };
     save(); closeSheet(); render(); window.scrollTo(0, 0);
   },
   ownSave: () => {
@@ -3195,16 +3210,16 @@ const actions = {
   },
   splitLib: (el) => { persistSplitInputs(); save(); openLibrary({ mode: 'split', day: +el.dataset.i }); },
   exInfo: async (el) => {
-    const ex = S.workouts[UI.date].exercises[+el.dataset.ei];
+    const ex = S.workouts[curWK()].exercises[+el.dataset.ei];
     try { await loadEx(); } catch (e) { toast('Could not load the library. Check your internet.'); return; }
     const hit = EX.find(x => x.id === ex.exId) || EX.find(x => x.n.toLowerCase() === ex.name.toLowerCase());
     if (hit) { lib = { mode: 'view', day: null, q: '', muscle: '', equip: '', shown: 40 }; showExercise(hit.id); }
     else openLibrary({ mode: 'browse', q: ex.name.split(/\s+/)[0] });
   },
   tab: (el) => { UI.tab = el.dataset.tab; if (UI.tab === 'week') UI.weekOf = weekStart(UI.date); render(); window.scrollTo(0, 0); },
-  day: (el) => { UI.date = addDays(UI.date, +el.dataset.n); render(); },
-  goToday: () => { UI.date = todayKey(); render(); },
-  gotoDate: (el) => { if (el.dataset.close) closeSheet(); UI.date = el.dataset.k; if (el.dataset.to) UI.tab = el.dataset.to; else if (UI.tab === 'week') UI.tab = 'food'; render(); window.scrollTo(0, 0); },
+  day: (el) => { UI.date = addDays(UI.date, +el.dataset.n); UI.slot = 1; render(); },
+  goToday: () => { UI.date = todayKey(); UI.slot = 1; render(); },
+  gotoDate: (el) => { if (el.dataset.close) closeSheet(); UI.date = el.dataset.k.slice(0, 10); UI.slot = isSecond(el.dataset.k) ? 2 : 1; if (el.dataset.to) UI.tab = el.dataset.to; else if (UI.tab === 'week') UI.tab = 'food'; render(); window.scrollTo(0, 0); },
   week: (el) => { UI.weekOf = addDays(UI.weekOf, +el.dataset.n); render(); },
   addFood: (el) => openAddFood(el.dataset.meal),
   scan: () => openScan(),
@@ -3337,20 +3352,20 @@ const actions = {
   // workout
   startWorkout: (el) => { closeSheet(); startWorkout(+el.dataset.i); window.scrollTo(0, 0); },
   addSet: (el) => {
-    const ex = S.workouts[UI.date].exercises[+el.dataset.ei];
+    const ex = S.workouts[curWK()].exercises[+el.dataset.ei];
     const prev = ex.sets[ex.sets.length - 1];
     ex.sets.push({ w: prev ? prev.w : '', r: '' }); save(); render();
   },
-  delSet: (el) => { S.workouts[UI.date].exercises[+el.dataset.ei].sets.splice(+el.dataset.si, 1); save(); render(); },
+  delSet: (el) => { S.workouts[curWK()].exercises[+el.dataset.ei].sets.splice(+el.dataset.si, 1); save(); render(); },
   addExercise: () => openLibrary({ mode: 'workout' }),
   addCustomExercise: () => {
     const n = prompt('Exercise name?'); if (!n || !n.trim()) return;
     closeSheet();
-    S.workouts[UI.date].exercises.push({ name: n.trim(), sets: newSetsFor(n) });
+    S.workouts[curWK()].exercises.push({ name: n.trim(), sets: newSetsFor(n) });
     save(); render();
   },
   exMenu: (el) => {
-    const ei = +el.dataset.ei; const w = S.workouts[UI.date]; const ex = w.exercises[ei];
+    const ei = +el.dataset.ei; const w = S.workouts[curWK()]; const ex = w.exercises[ei];
     openSheet(`<div class="sheethead"><h2 style="margin:0">${esc(ex.name)}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
       <button class="big" data-act="exMove" data-ei="${ei}" data-d="-1">Move up</button><div class="spacer"></div>
       <button class="big" data-act="exMove" data-ei="${ei}" data-d="1">Move down</button><div class="spacer"></div>
@@ -3359,7 +3374,7 @@ const actions = {
       <button class="danger big" data-act="exDelete" data-ei="${ei}">Remove from this workout</button>`);
   },
   exMove: (el) => {
-    const a = S.workouts[UI.date].exercises; const i = +el.dataset.ei; const j = i + +el.dataset.d;
+    const a = S.workouts[curWK()].exercises; const i = +el.dataset.ei; const j = i + +el.dataset.d;
     if (j >= 0 && j < a.length) { [a[i], a[j]] = [a[j], a[i]]; save(); }
     const inSheet = $('#sheetWrap').classList.contains('open');
     const y = window.scrollY;
@@ -3369,11 +3384,11 @@ const actions = {
     else if (card) window.scrollTo(0, y + (j > i ? 1 : j < i ? -1 : 0) * (card.offsetHeight + 12));
   },
   exRename: (el) => {
-    const ex = S.workouts[UI.date].exercises[+el.dataset.ei];
+    const ex = S.workouts[curWK()].exercises[+el.dataset.ei];
     const n = prompt('New name', ex.name); if (n && n.trim()) { ex.name = n.trim(); save(); }
     closeSheet(); render();
   },
-  exDelete: (el) => { S.workouts[UI.date].exercises.splice(+el.dataset.ei, 1); save(); closeSheet(); render(); },
+  exDelete: (el) => { S.workouts[curWK()].exercises.splice(+el.dataset.ei, 1); save(); closeSheet(); render(); },
   quickAdd: (el) => openQuick(el.dataset.name),
   quickSave: () => {
     const name = $('#qkName').value.trim(), r = num($('#qkR').value);
@@ -3388,13 +3403,13 @@ const actions = {
     save(); render();
   },
   finishWorkout: () => {
-    const w = S.workouts[UI.date];
+    const w = S.workouts[curWK()];
     if (!num(w.minutes) && w.startedAt && UI.date === todayKey()) w.minutes = Math.min(240, Math.round((Date.now() - w.startedAt) / 60000));
-    w.score = evalWorkout(UI.date).score; save(); render();
+    w.score = evalWorkout(curWK()).score; save(); render();
     const c = $('#scoreCard'); if (c) c.scrollIntoView({ block: 'start' });
   },
-  renameWorkout: () => { const w = S.workouts[UI.date]; const n = prompt('Workout name', w.name); if (n && n.trim()) { w.name = n.trim(); save(); render(); } },
-  deleteWorkout: () => { if (confirm('Delete this whole workout?')) { delete S.workouts[UI.date]; save(); render(); } },
+  renameWorkout: () => { const w = S.workouts[curWK()]; const n = prompt('Workout name', w.name); if (n && n.trim()) { w.name = n.trim(); save(); render(); } },
+  deleteWorkout: () => { if (confirm('Delete this whole workout?')) { delete S.workouts[curWK()]; UI.slot = 1; save(); render(); } },
   // body
   saveBody: () => {
     const old = S.body[UI.date] || {};
@@ -3435,15 +3450,15 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset && t.dataset.set) {
-    const w = S.workouts[UI.date]; if (!w) return;
+    const w = S.workouts[curWK()]; if (!w) return;
     const s = w.exercises[+t.dataset.ei].sets[+t.dataset.si];
     s[t.dataset.set] = t.value === '' ? '' : num(t.value);
     save(); updateWorkoutStats();
   } else if (t.dataset && t.dataset.wf) {
-    const w = S.workouts[UI.date]; if (!w) return;
+    const w = S.workouts[curWK()]; if (!w) return;
     w[t.dataset.wf] = t.value === '' ? null : num(t.value); save();
   } else if (t.id === 'wNotes') {
-    S.workouts[UI.date].notes = t.value; save();
+    S.workouts[curWK()].notes = t.value; save();
   } else if (t.id === 'photoFile' && t.files[0]) {
     addPhotoFile(t.files[0]); t.value = '';
   } else if (t.id === 'importFile' && t.files[0]) {
@@ -3453,7 +3468,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.dataset && t.dataset.set) {
-    const w = S.workouts[UI.date]; if (!w) return;
+    const w = S.workouts[curWK()]; if (!w) return;
     const s = w.exercises[+t.dataset.ei].sets[+t.dataset.si];
     s[t.dataset.set] = t.value === '' ? '' : num(t.value);
     save(); updateWorkoutStats();
