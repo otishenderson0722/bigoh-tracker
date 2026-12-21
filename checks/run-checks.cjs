@@ -866,16 +866,18 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
 
   // Built-in recipe Claude made (healthier Cajun pasta): there once, and a deleted one stays deleted
   const cj = await page.evaluate(() => {
-    const B = window.__bigoh, r = B.S.recipes.find(x => x.id === 'cajun-pasta-lite-v1');
+    const B = window.__bigoh, r = B.S.recipes.find(x => x.id === 'cajun-pasta-lite-v2');
     if (!r) return null;
     const f = B.recipeFood(r), per = f.bases[0].per;
     const again = B.migrate(JSON.parse(JSON.stringify(Object.assign({}, B.S, { recipes: B.S.recipes.filter(x => x.id !== r.id) }))));
     const old = B.migrate({ recipes: [] });
-    return { n: r.items.length, sv: r.servings, cal: Math.round(per.cal), p: Math.round(per.protein), na: Math.round(per.sodium), deletedStays: !again.recipes.some(x => x.id === r.id), oldBackupGetsIt: old.recipes.some(x => x.id === r.id) };
+    const v1 = B.migrate({ starters: ['cajun-pasta-lite-v1'], recipes: [{ id: 'cajun-pasta-lite-v1', name: r.name, servings: 6, totalGrams: null, items: [] }] });
+    return { n: r.items.length, sv: r.servings, cal: Math.round(per.cal), p: Math.round(per.protein), na: Math.round(per.sodium), deletedStays: !again.recipes.some(x => x.id === r.id), oldBackupGetsIt: old.recipes.some(x => x.id === r.id), v1Swapped: v1.recipes.length === 1 && v1.recipes[0].id === r.id && v1.recipes[0].items.length === r.items.length };
   });
-  check('Healthier Cajun pasta recipe is in the recipe list: 6 servings, about 567 cal and 47 g protein each', cj && cj.sv === 6 && cj.cal === 567 && cj.p === 47, cj);
+  check('Healthier Cajun pasta recipe is in the recipe list: 6 servings, about 557 cal and 51 g protein each (Banza penne)', cj && cj.sv === 6 && cj.cal === 557 && cj.p === 51, cj);
   check('Deleting the Cajun pasta recipe keeps it deleted; an older backup gets it added', cj && cj.deletedStays && cj.oldBackupGetsIt, cj);
   await page.click('[data-act=addFood] >> nth=0');
+  check('A phone that has the first Cajun pasta (whole wheat) gets it swapped for the Banza one, not a second copy', cj && cj.v1Swapped, cj);
   check('Cajun pasta shows under Recipes when adding food', (await page.textContent('#sheet')).includes('Hot Links & Shrimp Cajun Pasta (healthier)'));
   await page.click('[data-act=closeSheet] >> nth=0');
 
