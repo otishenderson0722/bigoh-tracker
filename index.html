@@ -270,7 +270,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { cle
 /* Recipes Claude built for Otis, added once each (S.starters keeps the ids, so a deleted one never comes back).
    Each ingredient: [name, grams, cal, protein, carbs, fat, fiber, sugar, sodium] with numbers per 100 g. */
 const STARTER_RECIPES = [
-  { id: 'cajun-pasta-lite-v1', name: 'Hot Links & Shrimp Cajun Pasta (healthier)', servings: 6, items: [
+  { id: 'cajun-pasta-lite-v2', replaces: 'cajun-pasta-lite-v1', name: 'Hot Links & Shrimp Cajun Pasta (healthier)', servings: 6, items: [
     ['Olive oil (1 tsp, to sear)', 4.5, 884, 0, 0, 100, 0, 0, 2],
     ['Chicken andouille sausage (4 links)', 336, 202, 20.2, 2.4, 11.9, 0, 1.2, 869],
     ['Shrimp, raw, peeled (40 large)', 520, 85, 20.1, 0, 0.5, 0, 0, 119],
@@ -286,7 +286,7 @@ const STARTER_RECIPES = [
     ['Chipotle sauce: chipotle pepper in adobo', 6, 74, 2.9, 8.8, 2.9, 5.9, 5.9, 706],
     ['Chipotle sauce: red chili flakes', 6.5, 318, 12, 56.6, 17.3, 27.2, 10.3, 30],
     ['Salt (1/4 tsp)', 1.5, 0, 0, 0, 0, 0, 0, 38758],
-    ['Whole wheat penne, dry (1 lb)', 454, 352, 13.9, 73.4, 2.9, 9.2, 2.7, 6],
+    ['Banza chickpea penne, dry (1 lb)', 454, 339, 19.6, 60.7, 5.4, 12.5, 1.8, 36],
     ['Parmesan, grated (1/4 cup)', 25, 420, 28.4, 13.9, 27.8, 0, 0.1, 1804],
   ] },
 ];
@@ -328,7 +328,9 @@ function migrate(s) {
   if (!Array.isArray(s.starters)) s.starters = [];
   for (const t of STARTER_RECIPES) {
     if (s.starters.includes(t.id)) continue;
-    if (!s.recipes.some(r => r.id === t.id || r.name === t.name)) s.recipes.push(starterRecipe(t));
+    const j = t.replaces ? s.recipes.findIndex(r => r.id === t.replaces) : -1; // an updated version swaps out the old one
+    if (j >= 0) s.recipes[j] = starterRecipe(t);
+    else if (!s.recipes.some(r => r.id === t.id || r.name === t.name)) s.recipes.push(starterRecipe(t));
     s.starters.push(t.id);
   }
   s.recipes.sort((a, b) => a.name.localeCompare(b.name));
@@ -2354,7 +2356,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-21 cajun-pasta-recipe';
+const APP_VERSION = '2026-12-21 banza-pasta';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
