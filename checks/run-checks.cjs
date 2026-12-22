@@ -906,6 +906,48 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('Deleting the 2nd workout keeps the morning one', delTwo.am && !delTwo.pm && delTwo.slot === 1, delTwo);
   await page.evaluate(() => { const B = window.__bigoh; Reflect.deleteProperty(B.S.workouts, B.UI.date); B.render(); });
 
+  // Screen check (2026-12-22): typed numbers stay, blank foods get replaced, swaps work by typing
+  await page.evaluate(() => { const B = window.__bigoh, k = B.UI.date; const e = (id, name, per) => ({ id, name, brand: '', barcode: '', meal: 'Snacks', bases: [{ label: 'g', per }], baseIdx: 0, amount: 50 });
+    const z = { cal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0 };
+    B.S.foods[k] = [e('sc1', 'Zz blank bar', z), e('sc2', 'Zz wrong bar', Object.assign({}, z, { cal: 4 }))]; B.UI.tab = 'food'; B.render(); });
+  await page.click('[data-act=fixEntry]');
+  await page.click('#sheet [data-act=manual]');
+  await page.fill('#fName', 'Zz typed bar'); await page.fill('[data-per=cal]', '200');
+  await page.click('[data-act=saveFood]');
+  const fixedNames = await page.evaluate(() => window.__bigoh.S.foods[window.__bigoh.UI.date].map(x => x.name));
+  check('Fixing a blank food by typing it in replaces it (no double)', fixedNames.length === 2 && fixedNames.includes('Zz typed bar') && !fixedNames.includes('Zz blank bar'), fixedNames);
+  await page.click('[data-act=editEntry][data-id=sc2]');
+  await page.click('[data-act=swapStart]');
+  await page.click('#sheet [data-act=manual]');
+  await page.fill('#fName', 'Zz right bar'); await page.fill('[data-per=cal]', '100'); // 1 serving = 40 g (typed in the box that pops up)
+  await page.click('[data-act=saveFood]');
+  await page.click('[data-act=swapApply]');
+  const swapped = await page.evaluate(() => { const B = window.__bigoh, l = B.S.foods[B.UI.date], x = l.find(e => e.id === 'sc2'); return { n: l.length, name: x.name, g: B.gramsOf(x), cal: Math.round(x.amount * x.bases[x.baseIdx].per.cal) }; });
+  check('Swap everywhere works when the right food is typed in (50 g stays 50 g, 125 cal)', swapped.n === 2 && swapped.name === 'Zz right bar' && swapped.g === 50 && swapped.cal === 125, swapped);
+  await page.click('#sheet .sheethead [data-act=closeSheet]');
+  await page.evaluate(() => { const B = window.__bigoh; Reflect.deleteProperty(B.S.foods, B.UI.date); B.UI.tab = 'body'; B.render(); });
+  await page.fill('#bW', '261.3');
+  await page.click('[data-act=chart][data-m=hrv]');
+  const keptW = await page.inputValue('#bW');
+  await page.click('[data-act=saveBody]');
+  check('Body: a typed weight stays when you tap a chart button, then saves', keptW === '261.3' && await page.evaluate(() => window.__bigoh.S.body[window.__bigoh.UI.date].weight) === 261.3, keptW);
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.tab = 'more'; B.render(); });
+  await page.fill('[data-goal=cal]', '2222');
+  await page.click('[data-act=saveSplit]');
+  check('More: a typed goal stays when you tap Save workouts', await page.inputValue('[data-goal=cal]') === '2222');
+  check('More tab names the right Garmin Shortcut (3)', await page.isVisible('text=Big OH Health 3') && !(await page.isVisible('text=Big OH Health 2')));
+  await page.click('[data-act=newRecipe] >> nth=0');
+  await page.fill('#rName', 'Zz chili');
+  await page.click('[data-act=recipeAddIng]');
+  await page.click('#sheet [data-act=scan]');
+  await page.click('#sheet .sheethead [data-act=backToRecipe]');
+  check('Leaving the scanner goes back to the recipe you were building', await page.inputValue('#rName') === 'Zz chili');
+  await page.click('#sheet .sheethead [data-act=closeSheet]');
+  await page.click('[data-act=wipe]');
+  await page.waitForSelector('text=Erased');
+  const wiped = await page.evaluate(() => { const B = window.__bigoh; return { split: B.S.split.length, fresh: B.migrate(null).split.length, foods: Object.keys(B.S.foods).length }; });
+  check('Erase all data gives a clean app with the built-in workouts', wiped.split === wiped.fresh && wiped.foods === 0, wiped);
+
   check('No script errors', errors.length === 0, errors);
   await browser.close();
   const fails = results.filter(r => !r.ok).length;
