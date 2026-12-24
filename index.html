@@ -129,6 +129,7 @@
 <nav class="tabs" id="tabs">
   <button data-act="tab" data-tab="food"><span class="ic">🍽️</span>Food</button>
   <button data-act="tab" data-tab="workout"><span class="ic">🏋️</span>Workout</button>
+  <button data-act="tab" data-tab="run"><span class="ic">🏃</span>Run</button>
   <button data-act="tab" data-tab="body"><span class="ic">❤️</span>Body</button>
   <button data-act="tab" data-tab="supps"><span class="ic">💊</span>Vitamins</button>
   <button data-act="tab" data-tab="week"><span class="ic">📅</span>Week</button>
@@ -410,6 +411,7 @@ function nutStatus(n, val, k) {
 }
 function nutFlag(n, val, k) { const st = nutStatus(n, val, k); return st === 'over' ? ' <span class="bad">▲</span>' : st === 'low' ? ' <span class="warn">▼</span>' : ''; }
 function nutBreakdown(nk) {
+  const isT = UI.date === todayKey(), dayW = isT ? 'today' : niceDate(UI.date);
   const k = UI.date, list = S.foods[k] || [], tot = dayTotals(k), g = S.settings.goals;
   if (!nk) {
     const rows = NUTS.map(n => {
@@ -418,7 +420,7 @@ function nutBreakdown(nk) {
       return `<div class="item" data-act="nutBreak" data-k="${n.k}"><div class="grow"><div class="name">${n.label} ${st === 'over' ? '<span class="bad">▲ high</span>' : st === 'low' ? '<span class="warn">▼ low</span>' : '<span class="good">✓</span>'}</div>
         <div class="muted small">${fmt(tot[n.k], n.k)}${n.unit} of ${fmt(num(g[n.k]), n.k)}${n.unit}${top ? ` · most from ${esc(top[0].name)} (${fmt(top[1], n.k)}${n.unit})` : ''}</div></div><div class="muted">›</div></div>`;
     }).join('');
-    return `<div class="sheethead"><h2 style="margin:0">📊 Today at a glance</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    return `<div class="sheethead"><h2 style="margin:0">📊 ${isT ? 'Today' : dayW} at a glance</h2><button class="ghost" data-act="closeSheet">Close</button></div>
       <div class="muted small">▲ = over your goal, ▼ = low (shows after 6 pm). Tap a line to see every food.</div>${rows}`;
   }
   const n = NUTS.find(x => x.k === nk), goal = num(g[nk]), val = tot[nk], st = nutStatus(n, val, k);
@@ -427,14 +429,14 @@ function nutBreakdown(nk) {
   const line = !goal ? '' : n.goal === 'max' || n.goal === 'target'
     ? (diff < 0 ? `<span class="bad"><b>${fmt(-diff, nk)}${n.unit} over</b></span> your goal of ${fmt(goal, nk)}${n.unit}` : `${fmt(diff, nk)}${n.unit} left of ${fmt(goal, nk)}${n.unit}`)
     : (diff > 0 ? `<span class="${st === 'low' ? 'warn' : ''}"><b>${fmt(diff, nk)}${n.unit} to go</b></span> to reach ${fmt(goal, nk)}${n.unit}` : `<span class="good"><b>Goal reached</b></span> (${fmt(goal, nk)}${n.unit})`);
-  let h = `<div class="sheethead"><h2 style="margin:0">${n.label} today</h2><div class="row"><button class="ghost" data-act="nutBreak" data-k="">‹ All</button><button class="ghost" data-act="closeSheet">Close</button></div></div>
+  let h = `<div class="sheethead"><h2 style="margin:0">${n.label} ${isT ? 'today' : '· ' + dayW}</h2><div class="row"><button class="ghost" data-act="nutBreak" data-k="">‹ All</button><button class="ghost" data-act="closeSheet">Close</button></div></div>
     <div class="bigcal">${fmt(val, nk)}<span class="muted small"> ${n.unit || 'cal'}</span></div><div>${line}</div>${goalBar(n, val)}
     <h3 style="margin-top:14px">Where it came from</h3>`;
   h += items.length ? items.map(({ e, v }) => `<div class="item" data-act="nutEdit" data-id="${e.id}"><div class="grow"><div class="name">${esc(e.name)}</div><div class="muted small">${esc(e.meal)} · ${esc(amountLabel(e))}</div>
       <div class="bar"><i class="${st === 'over' ? 'over' : ''}" style="width:${val ? v / val * 100 : 0}%"></i></div></div>
       <div class="right small"><b>${fmt(v, nk)}${n.unit}</b><br><span class="muted">${val ? r0(v / val * 100) : 0}%</span></div></div>`).join('')
-    : '<div class="muted small">No food today has any ' + n.label.toLowerCase() + '.</div>';
-  if (st === 'over' && items[0]) h += `<div class="banner" style="margin-top:10px">Biggest source: <b>${esc(items[0].e.name)}</b> (${r0(items[0].v / val * 100)}% of today). A smaller amount or a lower ${n.label.toLowerCase()} swap would help most.</div>`;
+    : '<div class="muted small">No food ' + (isT ? 'today' : 'this day') + ' has any ' + n.label.toLowerCase() + '.</div>';
+  if (st === 'over' && items[0]) h += `<div class="banner" style="margin-top:10px">Biggest source: <b>${esc(items[0].e.name)}</b> (${r0(items[0].v / val * 100)}% of ${isT ? 'today' : 'the day'}). A smaller amount or a lower ${n.label.toLowerCase()} swap would help most.</div>`;
   if ((n.goal === 'min' || (n.goal === 'target' && diff > 0)) && diff > 0) {
     const seen = new Set(list.map(e => (e.name || '').toLowerCase()));
     const ideas = S.recents.concat(S.favorites).filter(f => !isBlankFood(f) && !seen.has((f.name || '').toLowerCase()))
@@ -476,7 +478,7 @@ function renderFood() {
     ${goalBar(NUTS[0], tot.cal)}
     <div class="spacer"></div>
     <div class="grid3">${NUTS.slice(1).map(n => `<div class="nut" data-act="nutBreak" data-k="${n.k}" style="cursor:pointer"><div class="muted">${n.label}${nutFlag(n, tot[n.k], k)}</div><b>${fmt(tot[n.k], n.k)}</b><span class="muted">/${fmt(num(g[n.k]), n.k)}${n.unit}</span>${goalBar(n, tot[n.k])}</div>`).join('')}</div>
-    ${list.length ? '<div class="spacer"></div><button data-act="nutBreak" data-k="">📊 What’s high or low today? (tap any number too)</button>' : ''}
+    ${list.length ? `<div class="spacer"></div><button data-act="nutBreak" data-k="">📊 What’s high or low ${k === todayKey() ? 'today' : 'this day'}? (tap any number too)</button>` : ''}
     ${k === todayKey() && left > 120 ? '<div class="spacer"></div><button class="primary" data-act="suggest" style="width:100%">🍽️ What should I eat? (fills what’s left)</button>' : ''}
   </div>
   <div class="grid2" style="margin-bottom:12px">
@@ -548,7 +550,7 @@ function showLocalResults(q) {
   const favKeys = new Set(S.favorites.map(foodKey));
   const recs = S.recents.map((f, i) => [f, i]).filter(([f]) => match(f) && !favKeys.has(foodKey(f)) && !isBlankFood(f));
   let h = '';
-  if (addTarget !== 'recipe') {
+  if (addTarget !== 'recipe' && !swapFrom) {
     const meals = S.meals.map((m, i) => [m, i]).filter(([m]) => !q || m.name.toLowerCase().includes(q));
     const recs2 = S.recipes.map((r, i) => [r, i]).filter(([r]) => !q || r.name.toLowerCase().includes(q));
     if (meals.length) h += `<div class="card" style="margin-top:12px"><h3>🍱 Saved meals</h3>${meals.map(([m, i]) => {
@@ -777,6 +779,7 @@ async function searchOnline() {
 let draft = null; // { food, entryId? }
 function openConfirm(food, entryId) {
   draft = { food: JSON.parse(JSON.stringify(food)), entryId: entryId || null, origName: food.name };
+  if (fixId && !entryId && addTarget !== 'recipe') draft.replaceId = fixId; // scanned or typed: still replaces the blank food
   const f = draft.food;
   f.baseIdx = f.baseIdx || 0;
   if (f.amount == null) f.amount = 1;
@@ -788,7 +791,8 @@ function openConfirm(food, entryId) {
   const isFav = S.favorites.some(x => foodKey(x) === foodKey(f));
   const manual = !!f.manual;
   const toRecipe = addTarget === 'recipe' && !entryId;
-  openSheet(`<div class="sheethead"><h2 style="margin:0">${toRecipe ? 'Add ingredient' : entryId ? 'Edit food' : 'Add food'}</h2><button class="ghost" data-act="${toRecipe ? 'backToRecipe' : 'closeSheet'}">${toRecipe ? '‹ Back to recipe' : 'Close'}</button></div>
+  const toSwap = !!swapFrom && !entryId; // picking the right food for "Swap it everywhere"
+  openSheet(`<div class="sheethead"><h2 style="margin:0">${toRecipe ? 'Add ingredient' : toSwap ? 'The right food' : entryId ? 'Edit food' : 'Add food'}</h2><button class="ghost" data-act="${toRecipe ? 'backToRecipe' : 'closeSheet'}">${toRecipe ? '‹ Back to recipe' : 'Close'}</button></div>
     ${f.missing ? '<div class="banner">This product has no nutrition info in the free database. Please type the numbers from the label below.</div>' : ''}
     <label>Food name</label><input id="fName" value="${esc(f.name)}" placeholder="e.g. Greek yogurt"><div id="fSugg"></div>
     <div class="grid2">
@@ -796,13 +800,13 @@ function openConfirm(food, entryId) {
       <div><label>Measured in</label><select id="fBase">${f.bases.map((b, i) => `<option value="${i}" ${i === f.baseIdx ? 'selected' : ''}>${b.label === 'g' ? 'grams' : esc(b.label)}</option>`).join('')}</select></div>
     </div>
     ${gi < 0 ? '<button class="ghost" style="margin-top:6px" data-act="addGrams">⚖️ Use my kitchen scale (weigh it in grams)</button>' : ''}
-    <div style="${toRecipe ? 'display:none' : ''}"><label>Meal</label><select id="fMeal">${MEALS.map(m => `<option ${m === meal ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+    <div style="${toRecipe || toSwap ? 'display:none' : ''}"><label>Meal</label><select id="fMeal">${MEALS.map(m => `<option ${m === meal ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
     <div class="card" style="margin-top:12px"><div id="fTotal"></div></div>
     <details ${manual || f.missing ? 'open' : ''}><summary>Nutrition numbers (tap to check or fix)</summary>
       <div id="fPerWrap"></div>
     </details>
-    <label class="row" style="color:var(--text);font-size:16px;margin:12px 0;${toRecipe ? 'display:none' : ''}"><input id="fFav" type="checkbox" style="width:22px;height:22px" ${isFav ? 'checked' : ''}> <span>⭐ Save to favorites</span></label>
-    <button class="primary big" data-act="saveFood">${toRecipe ? 'Add to recipe' : entryId ? 'Save changes' : 'Add to ' + esc(meal)}</button>
+    <label class="row" style="color:var(--text);font-size:16px;margin:12px 0;${toRecipe || toSwap ? 'display:none' : ''}"><input id="fFav" type="checkbox" style="width:22px;height:22px" ${isFav ? 'checked' : ''}> <span>⭐ Save to favorites</span></label>
+    <button class="primary big" data-act="saveFood">${toRecipe ? 'Add to recipe' : toSwap ? 'Next: see what will change' : entryId ? 'Save changes' : 'Add to ' + esc(meal)}</button>
     ${entryId && !isBlankFood(f) ? `<div class="spacer"></div><button class="big" data-act="swapStart" data-n="${esc(f.name)}">🔁 Wrong food? Swap it everywhere</button>` : ''}
     ${entryId ? '<div class="spacer"></div><button class="danger big" data-act="deleteEntry">Delete this food</button>' : ''}`);
   const upd = () => { f.amount = num($('#fAmt').value); f.baseIdx = +$('#fBase').value; renderPerFields(); renderDraftTotal(); };
@@ -815,7 +819,7 @@ function openConfirm(food, entryId) {
     else v = ob.label === 'g' && sg ? r1(cur / sg) : 1;
     $('#fAmt').value = v; upd();
   });
-  $('#fMeal').addEventListener('change', () => { if (!entryId && !toRecipe) $('[data-act=saveFood]').textContent = 'Add to ' + $('#fMeal').value; });
+  $('#fMeal').addEventListener('change', () => { if (!entryId && !toRecipe && !toSwap) $('[data-act=saveFood]').textContent = 'Add to ' + $('#fMeal').value; });
   $('#fName').addEventListener('input', showNameSuggestions);
   renderPerFields(); renderDraftTotal(); showNameSuggestions();
 }
@@ -837,6 +841,8 @@ function renderDraftTotal() {
   $('#fTotal').innerHTML = (empty ? `<div class="warn" style="margin-bottom:6px">⚠️ This food has no nutrition numbers yet. Type them under “Nutrition numbers” below, or close this and search the food instead.</div>` : '') + `<div class="row between"><b>This adds</b><b>${r0(t.cal)} cal</b></div>
     <div class="muted small">Protein ${r1(t.protein)}g · Carbs ${r1(t.carbs)}g · Fat ${r1(t.fat)}g · Fiber ${r1(t.fiber)}g · Sugar ${r1(t.sugar)}g · Sodium ${r0(t.sodium)}mg</div>`;
 }
+const askGrams = (b) => num(prompt('How many grams is 1 ' + (b.label || 'serving') + '? Look on the label, for example "Serving size 1 cup (240 g)".'));
+function addGramBase(f, b, g) { f.bases.push({ label: 'g', per: Object.fromEntries(NUTS.map(n => [n.k, num(b.per[n.k]) / g])) }); f.servingGrams = g; }
 function saveDraft() {
   const f = draft.food;
   f.name = $('#fName').value.trim() || 'Food';
@@ -845,6 +851,14 @@ function saveDraft() {
   f.baseIdx = +$('#fBase').value;
   f.meal = $('#fMeal').value;
   delete f.missing;
+  if (swapFrom && !draft.entryId) {
+    if (isBlankFood(f)) { toast('Type the nutrition numbers first'); return; }
+    if (sameFood(f, swapFrom)) { toast('That is the same name as the wrong food. Give it a different name.'); return; }
+    if (!f.bases.some(b => b.label === 'g')) { // the swap keeps the grams you ate, so it needs the weight of a serving
+      const b = f.bases[f.baseIdx], g = askGrams(b); if (g > 0) addGramBase(f, b, g);
+    }
+    openSwapConfirm(stripEntry(f)); return;
+  }
   if (addTarget === 'recipe' && !draft.entryId) {
     const item = { name: f.name, brand: f.brand || '', barcode: f.barcode || '', bases: f.bases, baseIdx: f.baseIdx, amount: f.amount, manual: !!f.manual, servingGrams: f.servingGrams || null };
     recipeDraft.items.push(item);
@@ -884,7 +898,7 @@ function loadZXing() {
 }
 async function openScan() {
   if (!pendingMeal) pendingMeal = guessMeal();
-  openSheet(`<div class="sheethead"><h2 style="margin:0">Scan barcode</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Scan barcode</h2><button class="ghost" data-act="${addTarget === 'recipe' ? 'backToRecipe' : 'closeSheet'}">${addTarget === 'recipe' ? '‹ Back to recipe' : 'Close'}</button></div>
     <div class="scanbox"><video id="video" playsinline muted autoplay></video><div class="aim"></div></div>
     <div id="scanMsg" class="muted small" style="margin:8px 0">Starting camera… Hold the barcode inside the green box.</div>
     <label>No camera? Type the barcode numbers</label>
@@ -960,12 +974,14 @@ async function gotCode(code) {
   const m = $('#scanMsg'); if (m) m.textContent = 'Found ' + code + '. Looking it up…';
   try {
     const food = await lookupBarcode(code);
+    if (!$('#scanMsg')) return; // closed the scanner while it was looking
     if (food) { food.meal = pendingMeal; openConfirm(food); }
     else {
       toast('Not in the free database. Type it in once and star it.');
       openConfirm({ name: '', brand: '', barcode: code, bases: [{ label: 'serving', per: zeroNuts() }], baseIdx: 0, amount: 1, manual: true, missing: true, meal: pendingMeal });
     }
   } catch (e) {
+    if (!$('#scanMsg')) return;
     toast('No internet. Type it in instead.');
     openConfirm({ name: '', brand: '', barcode: code, bases: [{ label: 'serving', per: zeroNuts() }], baseIdx: 0, amount: 1, manual: true, meal: pendingMeal });
   }
@@ -1424,6 +1440,7 @@ function runBests() {
   const longest = runs.slice().sort((a, b) => num(b.dist) - num(a.dist))[0];
   return { fastest, longest };
 }
+function findRun(id) { for (const k of Object.keys(S.runs)) { const r = S.runs[k].find(x => x.id === id); if (r) return { k, r }; } return null; }
 function runLine(r, k) {
   const a = act(r.type), est = !num(r.kcal) && estKcal(r, k);
   const bits = [a.dist && num(r.dist) ? (a.unit ? Math.round(num(r.dist)).toLocaleString() : r1(num(r.dist))) + ' ' + actUnit(r.type) : '', r.sec ? fmtDur(r.sec) : '', paceText(r),
@@ -1454,13 +1471,15 @@ function openActPicker() {
   openSheet(`<div class="sheethead"><h2 style="margin:0">What did you do?</h2><button class="ghost" data-act="closeSheet">Close</button></div>
     <div class="grid2">${RUN_TYPES.map(t => `<button class="big" data-act="actPick" data-t="${esc(t)}">${ACTS[t].icon} ${esc(t)}</button>`).join('')}</div>`);
 }
-function openRunForm(r, type) {
+function openRunForm(r, type, day) {
+  day = day || UI.date;
   const isNew = !r; r = r || { type: type || 'Run' };
   const f = (id, label, val, ph, mode) => `<div><label id="${id}L">${label}</label><input id="${id}" ${mode === 'text' ? 'type="text" inputmode="numeric"' : 'type="number" inputmode="decimal" step="any"'} value="${esc(val ?? '')}" placeholder="${esc(ph || '')}"></div>`;
   const w = (cls, inner) => `<div class="${cls}">${inner}</div>`; // a field shown only for some activities
   openSheet(`<div class="sheethead"><h2 style="margin:0" id="rnTitle">${isNew ? 'Log an activity' : 'Edit activity'}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
     <div class="muted small">Open the activity in the Garmin Connect app and copy the numbers. Only time (and distance, if it has one) is needed. The rest is optional.</div>
     <label>Type</label><select id="rnType">${RUN_TYPES.map(t => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}${RUN_TYPES.includes(r.type) ? '' : `<option selected>${esc(r.type)}</option>`}</select>
+    <label for="rnDate">What day?</label><input id="rnDate" type="date" max="${todayKey()}" value="${day}" style="min-width:0;-webkit-appearance:none;appearance:none">
     <label>Where were you?</label><select id="rnPlace">
       <option value="">Not set (counts as sea level)</option>
       ${(S.places || []).map((p, i) => `<option value="${i}" ${(isNew ? S.settings.lastPlace === p.name : r.place === p.name) ? 'selected' : ''}>${esc(p.name)} (${num(p.ft).toLocaleString()} ft)</option>`).join('')}
@@ -1549,8 +1568,122 @@ function openRunHistory() {
     ${b || otherH ? `<div class="card"><h3>🏆 Personal bests</h3>
       ${b && b.fastest ? `<div class="small" style="margin-top:6px">🏃 Fastest run pace (1+ ${distUnit()}): <b>${esc(paceText(b.fastest))}</b> on ${esc(niceDate(b.fastest.d, { month: 'short', day: 'numeric' }))}</div>` : ''}
       ${b ? `<div class="small" style="margin-top:4px">🏃 Longest run: <b>${r1(num(b.longest.dist))} ${distUnit()}</b> on ${esc(niceDate(b.longest.d, { month: 'short', day: 'numeric' }))}</div>` : ''}${otherH}</div>` : ''}
-    <div class="card"><h3>By week</h3>${Object.keys(weeks).sort().reverse().slice(0, 8).map(w => `<div class="row between small" style="margin-top:4px"><span>Week of ${esc(niceDate(w, { month: 'short', day: 'numeric' }))}</span><span>${weeks[w].n}× · ${fmtDur(weeks[w].sec)}${weeks[w].kc ? ' · about ' + r0(weeks[w].kc) + ' cal' : ''}</span></div>`).join('')}</div>
-    <div class="card"><h3>All</h3>${all.slice(0, 40).map(r => `<div class="item" data-act="runGo" data-k="${r.d}"><div class="grow"><div class="name">${act(r.type).icon} ${esc(r.type)} <span class="muted small">${esc(niceDate(r.d, { month: 'short', day: 'numeric' }))}</span></div><div class="muted small">${esc(runLine(r))}${r.vo2 ? ' · VO2 ' + r.vo2 : ''}</div></div></div>`).join('')}</div>`);
+    <div class="card"><h3>By week</h3>${Object.keys(weeks).sort().reverse().slice(0, 8).map(w => `<div class="row between small" style="margin-top:4px"><span>Week of ${esc(shortDate(w))}</span><span>${weeks[w].n}× · ${fmtDur(weeks[w].sec)}${weeks[w].kc ? ' · about ' + r0(weeks[w].kc) + ' cal' : ''}</span></div>`).join('')}</div>
+    <div class="card"><h3>All</h3>${all.slice(0, 40).map(r => `<div class="item" data-act="runGo" data-id="${r.id}" data-k="${r.d}"><div class="grow"><div class="name">${act(r.type).icon} ${esc(r.type)} <span class="muted small">${esc(niceDate(r.d, { month: 'short', day: 'numeric' }))}</span></div><div class="muted small">${esc(runLine(r))}${r.vo2 ? ' · VO2 ' + r.vo2 : ''}</div></div></div>`).join('')}</div>`);
+}
+
+/* =========================================================
+   RUN TAB: race predictions. "If you raced today…"
+   1. Proven: the best 5K your runs from the last 6 weeks point to
+      (Riegel: time grows with distance to the power 1.07).
+   2. Fitness: the 5K your VO2 max points to (Daniels' running formulas).
+      VO2 max is Garmin's when typed in with a run. Otherwise it is worked
+      out from pace and heart rate, and needs an age or max heart rate.
+   3. The prediction is halfway between, never slower than proven.
+   Riegel holds up to the half marathon. Marathons come out too fast for most
+   recreational runners, more so on low weekly miles (Vickers & Vertosick 2016),
+   so the half → marathon step slows down more. How much more is our own estimate.
+   ========================================================= */
+const RACES = [{ k: 'k5', name: '5K', m: 5000 }, { k: 'k10', name: '10K', m: 10000 }, { k: 'half', name: 'Half marathon', m: 21097.5 }, { k: 'mar', name: 'Marathon', m: 42195 }];
+const RACE_K = 1.07, RACE_DAYS = 42;
+const unitM = () => distUnit() === 'mi' ? 1609.344 : 1000;
+const vo2AtSpeed = (v) => -4.6 + 0.182258 * v + 0.000104 * v * v; // v in meters per minute
+function vo2RaceSec(vo2, m) { // the time where the oxygen cost equals what can be held for that long
+  const held = (t) => 0.8 + 0.1894393 * Math.exp(-0.012778 * t) + 0.2989558 * Math.exp(-0.1932605 * t);
+  let lo = 3, hi = 900;
+  for (let i = 0; i < 50; i++) { const t = (lo + hi) / 2; if (vo2AtSpeed(m / t) / held(t) > vo2) lo = t; else hi = t; }
+  return lo * 60;
+}
+function maxHrInfo(asOf) { // typed number, or 220 − age; raised if a run went higher
+  const typed = num(S.settings.maxHr), age = num(S.settings.age);
+  if (typed) return { v: typed, src: 'typed' };
+  if (!age) return null;
+  const seen = Math.max(0, ...allRuns().filter(r => r.d <= asOf).map(r => num(r.maxHr)).filter(v => v <= 220));
+  return seen > 220 - age ? { v: seen, src: 'seen' } : { v: 220 - age, src: 'age' };
+}
+function predictRaces(asOf = todayKey(), ft = 0) { // times at sea level, then slowed for the altitude ft
+  const from = addDays(asOf, 1 - RACE_DAYS);
+  const runs = allRuns().filter(r => r.d >= from && r.d <= asOf && isRun(r) && num(r.dist) >= (distUnit() === 'mi' ? 1 : 1.6) && r.sec > 0)
+    .map(r => { const m = num(r.dist) * unitM(), sec = runPaceAdj(r) * num(r.dist); return { r, m, sec, speed: m / (sec / 60), k5: sec * Math.pow(5000 / m, RACE_K) }; })
+    .filter(x => x.speed > 60 && x.speed < 400); // leaves out typing mistakes (faster than 4:00 or slower than 27:00 a mile)
+  if (!runs.length) return null;
+  const best = runs.reduce((a, b) => b.k5 < a.k5 ? b : a);
+  const mx = maxHrInfo(asOf);
+  const garmin = runs.find(x => num(x.r.vo2) >= 15 && num(x.r.vo2) <= 90); // newest first
+  let vo2 = 0, src = '';
+  if (garmin) { vo2 = num(garmin.r.vo2); src = 'garmin'; }
+  else if (mx) {
+    const rhr = avgOf(series('rhr', addDays(asOf, -13), asOf).map(p => p.v)) || 60;
+    const est = runs.filter(x => num(x.r.avgHr) && x.r.sec >= 600).map(x => ({ x, f: (num(x.r.avgHr) - rhr) / (mx.v - rhr) }))
+      .filter(e => e.f >= 0.6 && e.f <= 1).slice(0, 5).map(e => (vo2AtSpeed(e.x.speed) - 3.5) / e.f + 3.5);
+    if (est.length) { vo2 = avgOf(est); src = 'hr'; }
+  }
+  const fit = vo2 ? vo2RaceSec(vo2, 5000) : 0;
+  const k5 = fit && fit < best.k5 ? (fit + best.k5) / 2 : best.k5;
+  const spread = Math.max(0.03, (best.k5 - k5) / k5);
+  const milesWk = allRuns().filter(r => r.d > addDays(asOf, -28) && r.d <= asOf && isRun(r)).reduce((s, r) => s + num(r.dist), 0) * unitM() / 1609.344 / 4;
+  const marK = 1.15 - 0.07 * Math.max(0, Math.min(1, (milesWk - 15) / 25)); // 1.15 up to 15 miles a week, down to 1.08 at 40
+  const adj = altAdj(ft), out = {};
+  for (const x of RACES) {
+    const sec = (x.k === 'mar' ? k5 * Math.pow(21097.5 / 5000, RACE_K) * Math.pow(2, marK) : k5 * Math.pow(x.m / 5000, RACE_K)) * adj;
+    out[x.k] = { sec, lo: sec * (1 - spread), hi: sec * (1 + spread), pace: sec / (x.m / unitM()) };
+  }
+  return { times: out, best: best.r, proven: best.k5, fit, vo2, src, mx, milesWk, n: runs.length };
+}
+function raceFt() { const p = (S.places || []).find(x => x.name === S.settings.racePlace); return p ? num(p.ft) : 0; }
+function racePlaceName() { const p = (S.places || []).find(x => x.name === S.settings.racePlace); return p ? p.name : 'Sea level'; }
+const raceTime = (sec) => sec >= 5400 ? Math.floor(r0(sec / 60) / 60) + ':' + String(r0(sec / 60) % 60).padStart(2, '0') : fmtDur(sec);
+const raceRange = (t) => t.sec >= 5400 ? raceTime(t.lo) + ' to ' + raceTime(t.hi) : t.hi >= 3600 ? r0(t.lo / 60) + ' to ' + r0(t.hi / 60) + ' min' : fmtDur(r0(t.lo / 5) * 5) + ' to ' + fmtDur(r0(t.hi / 5) * 5);
+function renderRun() {
+  const today = todayKey(), ft = raceFt(), P = predictRaces(today, ft), runs = allRuns().filter(isRun);
+  const per = distUnit() === 'mi' ? 'mile' : 'km';
+  let h = '<h1>🏃 Run</h1><div class="card" id="raceCard">';
+  if (!P) {
+    h += `<h2>If you raced today</h2><div class="muted">${runs.length ? `No timed runs of 1 mile or more in the last 6 weeks. Log one` : 'Log a run of 1 mile or more, with its time,'} and your race times for 5K, 10K, half marathon and marathon show up here.</div>`;
+  } else {
+    const T = P.times;
+    h += `<div class="row between"><h2 style="margin:0">If you raced today</h2><button class="pill" data-act="racePlace">${esc(racePlaceName())} ▾</button></div>
+      <div class="muted small" style="margin-top:8px">5K (3.1 miles)</div><div class="bigcal" id="race-k5" style="font-size:52px">${raceTime(T.k5.sec)}</div>
+      <div class="muted small">${fmtDur(T.k5.pace)} per ${per} · likely ${raceRange(T.k5)}</div><div style="margin-top:10px">`;
+    for (const x of RACES.slice(1)) h += `<div class="item" style="cursor:default"><div class="grow"><div class="name" style="font-size:17px">${x.name}</div><div class="muted small">${fmtDur(T[x.k].pace)} per ${per} · ${x.k === 'mar' ? 'rough guess' : 'likely ' + raceRange(T[x.k])}</div></div><div id="race-${x.k}" style="font-size:26px;font-weight:700">${raceTime(T[x.k].sec)}</div></div>`;
+    h += `</div>${P.src ? '' : `<div class="banner" style="margin:8px 0 0">These times only use your pace. ${P.mx ? 'Add your average heart rate to a run' : 'Tap below to add your age or max heart rate'} so the app can tell an easy run from a hard one.</div>`}
+      <button class="ghost" data-act="runHow">How is this worked out?</button>`;
+  }
+  h += '</div><button class="primary big" style="margin-bottom:12px" data-act="runLog">＋ Log a run</button>';
+  const since = addDays(today, -120), days = [...new Set(runs.map(r => r.d))].filter(d => d >= since && d <= today).sort();
+  const pts = days.map(d => { const p = predictRaces(d, ft); return p && { k: d, v: p.times.k5.sec }; }).filter(Boolean);
+  if (pts.length > 1) h += `<div class="card" id="raceTrend"><h2>5K prediction over time</h2>${lineChart(pts, { label: '5K prediction', from: pts[0].k, to: today, flip: true, fmt: fmtDur })}<div class="muted small">Higher on the chart is faster.</div></div>`;
+  const wk = runs.filter(r => r.d >= weekStart(today) && r.d <= today), dist = wk.reduce((s, r) => s + num(r.dist), 0);
+  h += `<div class="card" id="runWeek"><div class="row between"><h2 style="margin:0">This week</h2><b>${r1(dist)} ${distUnit() === 'mi' ? 'miles' : 'km'} · ${wk.length} run${wk.length === 1 ? '' : 's'}</b></div></div>`;
+  h += `<div class="card" id="runRecent"><h2>Recent runs</h2>${runs.length ? runs.slice(0, 6).map(r => `<div class="item" data-act="runEdit" data-id="${r.id}"><div class="grow"><div class="name">${act(r.type).icon} ${esc(r.type)} <span class="muted small">${esc(niceDate(r.d, { month: 'short', day: 'numeric' }))}</span></div><div class="muted small">${esc(runLine(r, r.d))}</div></div>${runBadge(r.d, r)}</div>`).join('') : '<div class="muted small">No runs yet.</div>'}
+    ${allRuns().length ? '<div class="spacer"></div><button class="ghost" data-act="runHistory">📈 History and personal bests</button>' : ''}</div>
+    <div class="muted small">Walks, bike rides and other cardio are on the Workout tab.</div>`;
+  return h;
+}
+function openRacePlace() {
+  const now = racePlaceName(), b = (name, val, sub) => `<button class="big${now === name ? ' primary' : ''}" style="margin-bottom:8px" data-act="racePick" data-name="${esc(val)}">${esc(name)}${sub ? ` <span class="small">${sub}</span>` : ''}</button>`;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Where would you race?</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="muted small" style="margin-bottom:10px">Thin air up high slows everyone down, so the times change with the place.</div>
+    ${b('Sea level', '', '')}${(S.places || []).map(p => b(p.name, p.name, num(p.ft).toLocaleString() + ' ft')).join('')}
+    <div class="muted small">New places are added when you log a run.</div>`);
+}
+function openRunHow() {
+  const P = predictRaces(); if (!P) return;
+  const b = P.best, mx = P.mx, src = { typed: 'the number you typed in', seen: 'the highest your watch has shown', age: 'a guess from your age (220 minus age)' };
+  const step2 = P.src === 'garmin' ? `Your Garmin VO2 max of <b>${r1(P.vo2)}</b> points to a 5K of about <b>${fmtDur(P.fit)}</b>.`
+    : P.src === 'hr' ? `Your pace and heart rate together point to about <b>${fmtDur(P.fit)}</b> if you went all-out.`
+    : !mx ? 'Not used yet. Type your age or max heart rate below.' : 'Not used yet. It needs a run of 10 minutes or more with an average heart rate, at a steady effort or harder.';
+  const step3 = !P.fit ? 'For now it is the same as step 1.' : P.fit < P.proven ? 'The app goes halfway between the two.' : 'You have already run faster than your heart rate suggests, so the app goes with what you ran.';
+  openSheet(`<div class="sheethead"><h2 style="margin:0">How is this worked out?</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="card"><h2>1. What you have already run</h2><div>Your best recent run (${esc(niceDate(b.d, { month: 'short', day: 'numeric' }))}, ${r1(num(b.dist))} ${distUnit()} in ${fmtDur(b.sec)}) gives a 5K of <b>${fmtDur(P.proven)}</b>.</div></div>
+    <div class="card"><h2>2. What your heart rate says</h2><div>${step2}</div></div>
+    <div class="card"><h2>3. Your prediction</h2><div>5K at sea level: <b class="good">${fmtDur(P.times.k5.sec)}</b>. ${step3}</div><div style="margin-top:6px">Longer races get slower per ${distUnit() === 'mi' ? 'mile' : 'km'}. The marathon slows down more, because you average ${r1(P.milesWk)} miles a week.</div></div>
+    <div class="card"><h2>Make it more accurate</h2><div class="muted small">${mx ? `Max heart rate used now: <b>${r0(mx.v)}</b>, ${src[mx.src]}.` : 'Type one or both. They stay on this phone.'}</div>
+      <div class="grid2"><div><label for="rhAge">Your age</label><input id="rhAge" type="number" inputmode="numeric" value="${esc(S.settings.age || '')}"></div>
+      <div><label for="rhMax">Max heart rate, if you know it</label><input id="rhMax" type="number" inputmode="numeric" value="${esc(S.settings.maxHr || '')}"></div></div>
+      <div class="spacer"></div><button class="primary big" data-act="runHrSave">Save</button>
+      <div class="muted small" style="margin-top:8px">Typing Garmin's VO2 max in when you log a run helps the most.</div></div>
+    <div class="muted small">Uses your runs from the last 6 weeks and allows for altitude and treadmill incline. It is an estimate, not a promise.</div>`);
 }
 
 /* Rate my run / walk / ride… (0-100).
@@ -1632,13 +1765,14 @@ function rateRun(d, r) {
 }
 function runBadge(d, r) {
   const x = rateRun(d, r), c = x.grade === 'A' ? 'var(--accent)' : x.grade === 'B' ? 'var(--blue)' : x.grade === 'C' ? 'var(--warn)' : 'var(--bad)';
-  return `<button class="pill" data-act="runRate" data-id="${r.id}" style="min-height:28px;padding:2px 8px;border:1px solid ${c};color:${c}">${x.grade} ${x.score}</button>`;
+  return `<button class="pill" data-act="runRate" data-id="${r.id}" style="min-height:34px;padding:2px 8px;border:1px solid ${c};color:${c}">${x.grade} ${x.score}</button>`;
 }
-function openRunRate(r) {
-  const x = rateRun(UI.date, r), a = act(r.type);
+function openRunRate(r, k) {
+  k = k || UI.date;
+  const x = rateRun(k, r), a = act(r.type);
   openSheet(`<div class="sheethead"><h2 style="margin:0">⭐ Rate my ${esc(a.noun === 'boxing session' ? 'session' : a.noun)}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
     <div class="card"><div class="row between"><h2 style="margin:0">${x.grade} · ${a.icon} ${esc(r.type)}</h2><div class="bigcal">${x.score}<span class="muted small">/100</span></div></div>
-    <div class="muted small">${esc(runLine(r, UI.date))}</div>
+    <div class="muted small">${esc(runLine(r, k))}</div>
     ${x.parts.map(p => `<div style="margin-top:8px"><div class="row between small"><span>${p.l}</span><span class="muted">${p.pts}/${p.max}</span></div><div class="bar"><i style="width:${p.pts / p.max * 100}%"></i></div><div class="muted small">${esc(p.t)}</div></div>`).join('')}</div>
     <div class="card"><h3>Tips</h3>${x.tips.map(t => `<div class="small" style="margin-top:6px">• ${esc(t)}</div>`).join('')}</div>
     <button class="big" data-act="runEdit" data-id="${r.id}">✏️ Edit this ${esc(a.noun === 'boxing session' ? 'session' : a.noun)}</button>`);
@@ -1804,7 +1938,7 @@ function quickCard(k) {
   for (const [n, qs] of Object.entries(groups)) {
     const tot = qs.reduce((a, q) => a + num(q.r), 0);
     const st = streak(d => (S.quick[d] || []).some(q => q.name.toLowerCase() === n.toLowerCase()));
-    h += `<div style="margin-top:8px"><div class="row between"><b>${esc(n)}</b><span class="small">${tot} reps today${st > 1 ? ` · 🔥 ${st} days` : ''}</span></div>
+    h += `<div style="margin-top:8px"><div class="row between"><b>${esc(n)}</b><span class="small">${tot} reps${k === todayKey() ? ' today' : ''}${st > 1 ? ` · 🔥 ${st} days` : ''}</span></div>
       <div class="row wrap" style="gap:6px;margin-top:4px">${qs.map(q => `<button class="pill" data-act="quickDel" data-id="${q.id}">${num(q.w) > 0 ? q.w + '×' : ''}${q.r} ✕</button>`).join('')}</div></div>`;
   }
   if (names.length) h += `<div class="row wrap" style="gap:6px;margin-top:10px">${names.map(n => `<button class="pill" data-act="quickAdd" data-name="${esc(n)}">＋ ${esc(n)}</button>`).join('')}</div>`;
@@ -1838,7 +1972,8 @@ function startWorkout(i) {
 /* Repeat a past workout: copy its exercises, sets, weights and reps into today's workout */
 function repeatWorkout(from) {
   const t = todayKey(); if (UI.date !== t) UI.slot = 1;
-  const src = S.workouts[from], k = wkKey(t, UI.slot); if (!src || from === k) return;
+  const src = S.workouts[from], k = wkKey(t, UI.slot); if (!src) return;
+  if (from === k) { UI.date = t; render(); window.scrollTo(0, 0); toast('This is already today’s workout'); return; }
   const cur = S.workouts[k];
   if (cur) {
     const logged = cur.exercises.some(e => e.sets.some(st => st.r !== '' && st.r != null || st.w !== '' && st.w != null));
@@ -1887,6 +2022,7 @@ function rollingAvg(pts, days) {
   });
 }
 
+// opts.fmt: how to write the numbers on the left. opts.flip: smaller numbers go at the top (race times).
 function lineChart(pts, opts) {
   const W = 340, H = 180, pl = 36, pr = 10, pt = 10, pb = 24;
   if (!pts.length) return `<div class="muted small" style="padding:30px 0;text-align:center">No ${opts.label.toLowerCase()} entries in this time yet.</div>`;
@@ -1896,11 +2032,11 @@ function lineChart(pts, opts) {
   if (hi - lo < 2) { lo -= 1; hi += 1; }
   const padV = (hi - lo) * 0.12; lo -= padV; hi += padV;
   const x = (k) => pl + ((parseKey(k).getTime() - t0) / Math.max(1, t1 - t0)) * (W - pl - pr);
-  const y = (v) => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
+  const y = (v) => { const f = (v - lo) / (hi - lo); return pt + (opts.flip ? f : 1 - f) * (H - pt - pb); };
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label)} chart">`;
   for (let i = 0; i <= 3; i++) {
     const v = lo + (hi - lo) * i / 3; const yy = y(v);
-    s += `<line x1="${pl}" x2="${W - pr}" y1="${yy}" y2="${yy}" stroke="#2c313c" stroke-width="1"/><text x="${pl - 4}" y="${yy + 4}" text-anchor="end">${r0(v)}</text>`;
+    s += `<line x1="${pl}" x2="${W - pr}" y1="${yy}" y2="${yy}" stroke="#2c313c" stroke-width="1"/><text x="${pl - 4}" y="${yy + 4}" text-anchor="end">${opts.fmt ? opts.fmt(v) : r0(v)}</text>`;
   }
   s += `<text x="${pl}" y="${H - 6}">${shortDate(opts.from)}</text><text x="${W - pr}" y="${H - 6}" text-anchor="end">${shortDate(opts.to)}</text>`;
   const path = (arr) => arr.map((p, i) => (i ? 'L' : 'M') + x(p.k).toFixed(1) + ',' + y(p.v).toFixed(1)).join(' ');
@@ -2090,7 +2226,7 @@ function rateMeal(k, meal) {
 function rateBadge(k, meal) {
   const r = rateMeal(k, meal); if (!r) return '';
   const c = r.grade === 'A' ? 'var(--accent)' : r.grade === 'B' ? 'var(--blue)' : r.grade === 'C' ? 'var(--warn)' : 'var(--bad)';
-  return `<button class="pill" data-act="rateMeal" data-meal="${meal}" style="min-height:28px;padding:2px 8px;border:1px solid ${c};color:${c}" aria-label="Rate my ${meal.toLowerCase()}">${r.grade} ${r.score}</button>`;
+  return `<button class="pill" data-act="rateMeal" data-meal="${meal}" style="min-height:34px;padding:2px 8px;border:1px solid ${c};color:${c}" aria-label="Rate my ${meal.toLowerCase()}">${r.grade} ${r.score}</button>`;
 }
 function openRateMeal(meal) {
   const r = rateMeal(UI.date, meal);
@@ -2226,7 +2362,7 @@ function renderBody() {
     </div><div class="spacer"></div><button class="primary big" data-act="saveBody">Save</button>
     ${b.steps != null ? `<div class="muted small" style="margin-top:8px">👣 Steps: <b>${Math.round(b.steps).toLocaleString()}</b></div>` : ''}
     <div class="spacer"></div><button class="big" data-act="healthImport">⌚ Get today's Garmin / Health data</button>
-    <div class="muted small" style="margin-top:8px">Tip: weigh in the morning after the bathroom, before food. The Garmin button works after you set up the “Big OH Health” Shortcut (steps in the More tab).</div></div>`;
+    <div class="muted small" style="margin-top:8px">Tip: weigh in the morning after the bathroom, before food. The Garmin button works after you set up the “${SHORTCUT_NAME}” Shortcut (steps in the More tab).</div></div>`;
 
   const m = METRICS[UI.chart];
   const to = todayKey(), from = addDays(to, -(UI.range - 1));
@@ -2258,7 +2394,7 @@ function renderBody() {
   setTimeout(fillPhotoGrid, 0);
   const keys = Object.keys(S.body).sort().reverse().slice(0, 14);
   if (keys.length) h += `<div class="card"><h2>Recent entries</h2><table><tr><th>Date</th><th>Weight</th><th>HRV</th><th>RHR</th><th>Steps</th></tr>
-    ${keys.map(x => `<tr data-act="gotoDate" data-k="${x}" style="cursor:pointer"><td>${niceDate(x)}</td><td>${S.body[x].weight ?? '–'}</td><td>${S.body[x].hrv ?? '–'}</td><td>${S.body[x].rhr ?? '–'}</td><td>${S.body[x].steps != null ? Math.round(S.body[x].steps).toLocaleString() : '–'}</td></tr>`).join('')}</table></div>`;
+    ${keys.map(x => `<tr data-act="gotoDate" data-k="${x}" style="cursor:pointer"><td>${niceDate(x)}</td><td>${S.body[x].weight != null ? r1(num(S.body[x].weight)) : '–'}</td><td>${S.body[x].hrv != null ? r1(num(S.body[x].hrv)) : '–'}</td><td>${S.body[x].rhr != null ? r1(num(S.body[x].rhr)) : '–'}</td><td>${S.body[x].steps != null ? Math.round(S.body[x].steps).toLocaleString() : '–'}</td></tr>`).join('')}</table></div>`;
   return h;
 }
 
@@ -2370,7 +2506,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-21 second-workout';
+const APP_VERSION = '2026-12-24 run-tab';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
@@ -2432,7 +2568,7 @@ function renderMore() {
   <div class="card"><h2>📚 Exercise library</h2><div class="muted small">${'870+'} exercises with pictures and how-to steps. Search by name, muscle, or equipment.</div><div class="spacer"></div><button class="big" data-act="library">Open the exercise library</button></div>
 
   <div class="card"><h2>⌚ Garmin watch → this app</h2>
-    <div class="muted small">Garmin can't talk to this app directly. But Garmin Connect can send data to Apple Health, and an iPhone Shortcut can pass it from Health into this app. One-time setup: add the <b>Big OH Health 2</b> Shortcut (steps are in your Claude chat). After that, tap <b>Get today's Garmin / Health data</b> on the Body tab. It runs the Shortcut, and when you come back you tap <b>Bring in my numbers</b>.</div>
+    <div class="muted small">Garmin can't talk to this app directly. But Garmin Connect can send data to Apple Health, and an iPhone Shortcut can pass it from Health into this app. One-time setup: add the <b>${SHORTCUT_NAME}</b> Shortcut (steps are in your Claude chat). After that, tap <b>Get today's Garmin / Health data</b> on the Body tab. It runs the Shortcut, and when you come back you tap <b>Bring in my numbers</b>.</div>
     <div class="spacer"></div><button class="big" data-act="healthImport">⌚ Get today's Garmin / Health data</button>
   </div>
 
@@ -2512,7 +2648,7 @@ function importBackup(file) {
       if (!j || (j.app !== 'bigoh-tracker' && !j.foods)) throw new Error('not a backup');
       if (!confirm('Replace everything in the app with this backup? (Your current data will be replaced.)')) return;
       delete j.app; delete j.exported;
-      S = migrate(j); save(); render(); toast('Backup restored');
+      S = migrate(j); save(); render(true); toast('Backup restored');
     } catch (e) { alert('That file is not a Big OH backup.'); }
   };
   rd.readAsText(file);
@@ -2828,7 +2964,7 @@ function listLib() {
   const el = $('#libList'); if (!el || !EX) return;
   const m = libMatches();
   el.innerHTML = `<div class="muted small">${m.length} exercise${m.length === 1 ? '' : 's'}</div>` +
-    m.slice(0, lib.shown).map(e => `<div class="item" data-act="libShow" data-id="${esc(e.id)}"><img loading="lazy" src="${EX_BASE + e.id}/0.jpg" alt="" style="width:64px;height:48px;object-fit:cover;border-radius:6px;background:#fff;flex:none"><div class="grow"><div class="name">${esc(e.n)}</div><div class="muted small">${cap(e.p.join(', '))} · ${cap(e.eq)}</div></div></div>`).join('') +
+    m.slice(0, lib.shown).map(e => `<div class="item" data-act="libShow" data-id="${esc(e.id)}">${e.im ? `<img loading="lazy" src="${EX_BASE + e.id}/0.jpg" alt="" style="width:64px;height:48px;object-fit:cover;border-radius:6px;background:#fff;flex:none">` : '<div style="width:64px;height:48px;border-radius:6px;background:var(--card2);flex:none;display:flex;align-items:center;justify-content:center;font-size:22px">🏋️</div>'}<div class="grow"><div class="name">${esc(e.n)}</div><div class="muted small">${cap(e.p.join(', '))} · ${cap(e.eq)}</div></div></div>`).join('') +
     (m.length > lib.shown ? '<button class="big" data-act="libMore">Show more</button>' : '');
 }
 function showExercise(id) {
@@ -2946,9 +3082,23 @@ function openSheet(html) { stopScan(); $('#sheet').innerHTML = html; $('#sheetWr
 function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; fixId = null; swapFrom = null; swapPick = null; }
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
 
-function render() {
-  const v = { food: renderFood, workout: renderWorkout, body: renderBody, supps: renderSupps, week: renderWeek, more: renderMore }[UI.tab];
+/* Boxes with their own Save button (Body tab, More tab): keep what was typed but not saved yet
+   when another button redraws the same page. A box whose saved value changed shows the new saved value. */
+const KEEP = '#bW,#bH,#bR,[data-meas],[data-goal],#goalW,#units,#waterGoal,#lossRate,#photoPose,[data-split-name],[data-split-ex]';
+const savedVal = (e) => e.tagName === 'SELECT' ? String(Math.max(0, [...e.options].findIndex(o => o.defaultSelected))) : e.defaultValue;
+const nowVal = (e) => e.tagName === 'SELECT' ? String(e.selectedIndex) : e.value;
+const keepKey = (e) => e.id || JSON.stringify(e.dataset);
+let drawn = '';
+function render(fresh) {
+  const page = UI.tab + '|' + UI.date, typed = new Map();
+  if (!fresh && page === drawn) $$(KEEP, $('#view')).forEach(e => { if (nowVal(e) !== savedVal(e)) typed.set(keepKey(e), { was: savedVal(e), now: e.value }); });
+  drawn = page;
+  const v = { food: renderFood, workout: renderWorkout, run: renderRun, body: renderBody, supps: renderSupps, week: renderWeek, more: renderMore }[UI.tab];
   $('#view').innerHTML = v();
+  if (typed.size) $$(KEEP, $('#view')).forEach(e => {
+    const t = typed.get(keepKey(e)); if (!t || t.was !== savedVal(e)) return;
+    e.value = t.now; const box = e.closest('details'); if (box) box.open = true;
+  });
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === UI.tab));
 }
 
@@ -2978,7 +3128,7 @@ const actions = {
   rateMeal: (el) => openRateMeal(el.dataset.meal),
   nutBreak: (el) => openSheet(nutBreakdown(el.dataset.k)),
   nutEdit: (el) => { const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id); if (e) openConfirm(e, e.id); },
-  waterSet: () => { const k = UI.date; const v = prompt('Total water today (oz)', r0(num(S.water[k]))); if (v == null || v.trim() === '' || !(num(v) >= 0)) return; S.water[k] = num(v); if (!S.water[k]) delete S.water[k]; save(); render(); },
+  waterSet: () => { const k = UI.date; const v = prompt('Total water ' + (k === todayKey() ? 'today' : 'on ' + shortDate(k)) + ' (oz)', r0(num(S.water[k]))); if (v == null || v.trim() === '' || !(num(v) >= 0)) return; S.water[k] = num(v); if (!S.water[k]) delete S.water[k]; save(); render(); },
   water: (el) => { const k = UI.date; S.water[k] = Math.max(0, num(S.water[k]) + +el.dataset.n); if (!S.water[k]) delete S.water[k]; save(); render(); },
   copyDay: () => {
     const y = S.foods[addDays(UI.date, -1)] || [];
@@ -2989,7 +3139,7 @@ const actions = {
     const meal = el.dataset.meal, today = (S.foods[UI.date] || []).filter(e => e.meal === meal);
     const yest = (S.foods[addDays(UI.date, -1)] || []).filter(e => e.meal === meal);
     openSheet(`<div class="sheethead"><h2 style="margin:0">${meal}</h2><button class="ghost" data-act="closeSheet">Close</button></div>
-      ${yest.length ? `<button class="big" data-act="copyMeal" data-meal="${meal}">📋 Copy yesterday's ${meal.toLowerCase()} (${yest.length} foods)</button><div class="spacer"></div>` : `<div class="muted small" style="margin-bottom:8px">Nothing logged for ${meal.toLowerCase()} yesterday.</div>`}
+      ${yest.length ? `<button class="big" data-act="copyMeal" data-meal="${meal}">📋 Copy yesterday's ${meal.toLowerCase()} (${yest.length} food${yest.length === 1 ? '' : 's'})</button><div class="spacer"></div>` : `<div class="muted small" style="margin-bottom:8px">Nothing logged for ${meal.toLowerCase()} yesterday.</div>`}
       ${today.length ? `<button class="big" data-act="saveMealAs" data-meal="${meal}">🍱 Save this ${meal.toLowerCase()} as a meal I can add in one tap</button><div class="spacer"></div>
       <button class="danger big" data-act="clearMeal" data-meal="${meal}">Remove all ${meal.toLowerCase()} foods for this day</button>` : ''}`);
   },
@@ -3018,7 +3168,7 @@ const actions = {
   },
   delMeal: (el) => { if (confirm('Delete this saved meal?')) { S.meals.splice(+el.dataset.i, 1); save(); render(); } },
   pickRecipe: (el) => { const r = S.recipes[+el.dataset.i]; if (r) openConfirm(Object.assign(recipeFood(r), { meal: pendingMeal })); },
-  newRecipe: () => { recipeDraft = { id: uid(), name: '', servings: 4, items: [] }; openRecipe(); },
+  newRecipe: () => { fixId = null; recipeDraft = { id: uid(), name: '', servings: 4, items: [] }; openRecipe(); },
   editRecipe: (el) => { recipeDraft = JSON.parse(JSON.stringify(S.recipes[+el.dataset.i])); openRecipe(); },
   backToRecipe: () => openRecipe(),
   recipeAddIng: () => { addTarget = 'recipe'; openAddFood(); },
@@ -3067,7 +3217,7 @@ const actions = {
   // exercise library
   library: () => openLibrary({ mode: 'browse' }),
   libShow: (el) => showExercise(el.dataset.id),
-  libBack: () => renderLibShell(),
+  libBack: () => lib.mode === 'view' ? closeSheet() : renderLibShell(), // opened from a workout's ⓘ: go back to the workout
   libMore: () => { lib.shown += 40; listLib(); },
   libAddWorkout: (el) => {
     const e = EX.find(x => x.id === el.dataset.id), w = S.workouts[curWK()]; if (!e || !w) return;
@@ -3089,7 +3239,7 @@ const actions = {
     if (!confirm('Delete the workout "' + S.split[i].name + '"? Workouts you already logged stay.')) return;
     S.split.splice(i, 1);
     for (const k of Object.keys(S.workouts)) { const w = S.workouts[k]; if (w.day === i) w.day = null; else if (w.day > i) w.day--; }
-    save(); render();
+    save(); render(true);
   },
   openRoutine: (el) => openRoutine(+el.dataset.i, false),
   routinePick: (el) => { UI.pickSel = { i: +el.dataset.i, names: [] }; openRoutine(+el.dataset.i, true); },
@@ -3163,10 +3313,21 @@ const actions = {
   pullUndo: (el) => { for (const n of Object.keys(S.swaps || {})) if (trxFor(n)) delete S.swaps[n]; save(); openRoutine(+el.dataset.i, false); },
   runNew: () => openActPicker(),
   actPick: (el) => openRunForm(null, el.dataset.t),
-  runEdit: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunForm(r); },
+  runEdit: (el) => { const f = findRun(el.dataset.id); if (f) openRunForm(f.r, null, f.k); },
+  runLog: () => openRunForm(null, 'Run', todayKey()),
+  runHow: () => openRunHow(),
+  racePlace: () => openRacePlace(),
+  racePick: (el) => { S.settings.racePlace = el.dataset.name; save(); closeSheet(); render(); },
+  runHrSave: () => {
+    const a = $('#rhAge').value.trim(), m = $('#rhMax').value.trim();
+    if (a && !(num(a) >= 10 && num(a) <= 100)) { toast('Check your age'); return; }
+    if (m && !(num(m) >= 120 && num(m) <= 220)) { toast('Max heart rate should be between 120 and 220'); return; }
+    S.settings.age = a ? num(a) : ''; S.settings.maxHr = m ? num(m) : '';
+    save(); render(); openRunHow(); toast('Saved');
+  },
   runHistory: () => openRunHistory(),
-  runRate: (el) => { const r = (S.runs[UI.date] || []).find(x => x.id === el.dataset.id); if (r) openRunRate(r); },
-  runGo: (el) => { closeSheet(); UI.date = el.dataset.k; UI.slot = 1; UI.tab = 'workout'; render(); window.scrollTo(0, 0); },
+  runRate: (el) => { const f = findRun(el.dataset.id); if (f) openRunRate(f.r, f.k); },
+  runGo: (el) => { if (UI.tab === 'run') { actions.runEdit(el); return; } closeSheet(); UI.date = el.dataset.k; UI.slot = 1; UI.tab = 'workout'; render(); window.scrollTo(0, 0); },
   rnTimeClear: () => { ['rnH', 'rnM', 'rnS'].forEach(id => { $('#' + id).value = ''; }); $('#rnM').focus(); $('#rnM').dispatchEvent(new Event('input')); },
   runSave: (el) => {
     const v = (id) => { const x = $('#' + id).value.trim(); return x === '' ? null : num(x); };
@@ -3183,16 +3344,23 @@ const actions = {
     else { const p = S.places[+pv]; r.place = p.name; r.ft = num(p.ft); }
     S.settings.lastPlace = r.place;
     if (!r.dist && !r.sec) { toast(a.dist ? 'Type at least the distance or the time' : 'Type the time'); return; }
-    const k = UI.date; S.runs[k] = S.runs[k] || [];
-    const old = el.dataset.id && S.runs[k].find(x => x.id === el.dataset.id);
-    if (old) Object.assign(old, r); else S.runs[k].push(Object.assign({ id: uid() }, r));
+    const was = el.dataset.id && findRun(el.dataset.id), old = was && was.r;
+    const k = $('#rnDate').value || (was ? was.k : UI.date);
+    if (k > todayKey() && !(was && was.k === k) && k !== UI.date) { toast('That day has not happened yet'); return; }
+    if (was && was.k !== k) { // moved to another day
+      S.runs[was.k] = S.runs[was.k].filter(x => x !== old); if (!S.runs[was.k].length) delete S.runs[was.k];
+    }
+    S.runs[k] = S.runs[k] || [];
+    const saved = old ? Object.assign(old, r) : Object.assign({ id: uid() }, r);
+    if (!S.runs[k].includes(saved)) S.runs[k].push(saved);
     const b = runBests(); const isBest = !old && a.run && b && b.fastest && b.fastest.d === k && runPace(b.fastest) === runPace(r) && allRuns().filter(x => isRun(x) && num(x.dist) >= 1).length > 1;
     save(); render(); toast(isBest ? '🏆 New fastest pace!' : a.run ? 'Run saved' : 'Saved');
-    openRunRate(old || S.runs[k][S.runs[k].length - 1]);
+    openRunRate(saved, k);
   },
   runDel: (el) => {
     if (!confirm('Delete this activity?')) return;
-    const k = UI.date; S.runs[k] = (S.runs[k] || []).filter(x => x.id !== el.dataset.id); if (!S.runs[k].length) Reflect.deleteProperty(S.runs, k);
+    const f = findRun(el.dataset.id); if (!f) return;
+    const k = f.k; S.runs[k] = S.runs[k].filter(x => x !== f.r); if (!S.runs[k].length) Reflect.deleteProperty(S.runs, k);
     save(); closeSheet(); render();
   },
   buildOwn: () => { UI.own = UI.own || { groups: [], per: 3 }; openBuildOwn(); },
@@ -3328,12 +3496,12 @@ const actions = {
   saveFood: () => saveDraft(),
   addGrams: () => {
     const f = draft.food, b = f.bases[f.baseIdx];
-    const g = num(prompt('How many grams is 1 ' + (b.label || 'serving') + '? Look on the label, for example "Serving size 1 cup (240 g)".'));
+    const g = askGrams(b);
     if (!(g > 0)) return;
     f.name = $('#fName').value; f.meal = $('#fMeal').value;
     const servings = num($('#fAmt').value) || 1;
-    f.bases.push({ label: 'g', per: Object.fromEntries(NUTS.map(n => [n.k, num(b.per[n.k]) / g])) });
-    f.servingGrams = g; f.baseIdx = f.bases.length - 1; f.amount = r1(servings * g);
+    addGramBase(f, b, g);
+    f.baseIdx = f.bases.length - 1; f.amount = r1(servings * g);
     const fav = $('#fFav').checked;
     openConfirm(f, draft.entryId);
     $('#fFav').checked = fav;
@@ -3436,8 +3604,8 @@ const actions = {
   wipe: () => {
     if (!confirm('Erase ALL food, workouts and body data on this phone? This cannot be undone.')) return;
     if (!confirm('Are you sure? Make a backup first if you might want it.')) return;
-    S = defaultState(); save();
-    Store.photoAll().then(ps => Promise.all(ps.map(p => Store.photoDel(p.id)))).then(() => { render(); toast('Erased'); });
+    S = migrate(null); UI.date = todayKey(); UI.slot = 1; save(); // same fresh start as a new phone, built-in workouts included
+    Store.photoAll().then(ps => Promise.all(ps.map(p => Store.photoDel(p.id)))).then(() => { render(true); toast('Erased'); });
   },
 };
 
@@ -3515,7 +3683,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { predictRaces, vo2RaceSec, get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>

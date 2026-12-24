@@ -7,6 +7,7 @@ Private, free food and fitness tracker for iPhone. Everything is saved on the ph
 - Favorites and recent foods
 - 5-day split workout log with sets, reps, weight, and "last time" numbers
 - Daily weight, HRV, resting heart rate with charts
+- Run tab: race predictions for 5K, 10K, half marathon and marathon, with a chart over time
 - Weekly summary
 - Saved meals, recipe builder, copy yesterday or one meal
 - Water tracker, today's checklist, streaks
