@@ -1075,6 +1075,51 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   await page.waitForTimeout(400); await page.reload(); await page.waitForSelector('text=Calories eaten');
   check('The plan is still there after closing the app', await page.evaluate(() => window.__bigoh.S.runPlan && window.__bigoh.S.runPlan.block === 2));
 
+  // Check-in after weeks 4 and 8 of the running plan (made-up runs)
+  const ci = await page.evaluate(() => {
+    const B = window.__bigoh, S = B.S, o = {}, add = (k, n) => { const d = new Date(k + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    const set = ({ hr = [138, 138], pace = [690, 660], skip = [], marks = {}, weeks = 4 } = {}) => {
+      S.runs = {}; S.body = {}; S.settings.age = 40; S.settings.maxHr = ''; S.runPlan = B.buildPlan({ race: 'mile', sec: 420 }, [1, 3, 6], '2026-01-05', 3, 1, true); S.runPlan.marks = marks;
+      S.runPlan.weeks.slice(0, weeks).forEach((w, i) => w.runs.forEach((r) => { const k = add('2026-01-05', i * 7 + (r.day + 6) % 7), h = i % 4 < 2 ? 0 : 1; if (!skip.includes(k)) S.runs[k] = [{ id: k, type: 'Run', dist: r.mi, sec: r.mi * pace[h], avgHr: hr[h] || null }]; }));
+    };
+    const sat = '2026-01-31';
+    set(); o.before = B.checkInDue('2026-01-23'); o.due = B.checkInDue(sat); o.next = B.checkInDue('2026-02-04'); o.gone = B.checkInDue('2026-02-10');
+    const R = B.reviewPlan(3, sat), sum = (w) => w.runs.reduce((s, r) => s + r.mi, 0), L = (w) => Math.max(...w.runs.map(r => r.mi));
+    o.ready = R.ready; o.items = R.items; const W = S.runPlan.weeks, M = R.more;
+    o.untouched = [0, 1, 2, 3, 7, 11].every(i => JSON.stringify(W[i]) === JSON.stringify(M[i])) && sum(M[4]) > sum(W[4]);
+    o.kinds = W.every((w, i) => w.runs.every((r, j) => r.kind === M[i].runs[j].kind && (r.kind !== 'tempo' || r.mi === M[i].runs[j].mi)));
+    o.ten = M.every((w, i) => i === 0 || L(w) <= Math.max(...M.slice(Math.max(0, i - 4), i).map(L)) * 1.1 + 0.001);
+    o.tot = M.map(sum);
+    const rv = (x) => { set(x); return B.reviewPlan(3, sat).ready; };
+    o.same = rv({ pace: [680, 680] }); o.hurt = rv({ marks: { '2026-01-20': 'mild' } }); o.nohr = rv({ hr: [0, 0] }); o.hot = rv({ hr: [165, 160] }); o.few = rv({ skip: ['2026-01-07', '2026-01-14', '2026-01-21'] });
+    set({ skip: ['2026-01-26', '2026-01-28', '2026-01-31'] }); o.missed = B.checkInDue('2026-02-04');
+    set({ weeks: 8 }); S.runPlan.checks = { 3: { choice: 'stay' } }; o.w8 = B.checkInDue('2026-02-28'); o.r8 = B.reviewPlan(7, '2026-02-28').ready;
+    // on screen: 4 finished weeks, ending last week
+    const d = new Date(), m = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7 - 28, 12), key = (x) => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+    set({ weeks: 0 }); S.runPlan.start = key(m);
+    for (let i = 0; i < 4; i++) for (const r of S.runPlan.weeks[i].runs) { const x = new Date(m); x.setDate(x.getDate() + i * 7 + (r.day + 6) % 7); S.runs[key(x)] = [{ id: key(x), type: 'Run', dist: r.mi, sec: r.mi * (i < 2 ? 690 : 660), avgHr: 138 }]; }
+    B.UI.tab = 'run'; B.render(); return o;
+  });
+  check('Check-in shows once week 4 is run, through the week after', ci.before === -1 && ci.due === 3 && ci.next === 3 && ci.gone === -1, ci);
+  check('Faster at the same heart rate means ready for a bit more', ci.ready, ci.items);
+  check('"A bit more" leaves past weeks, lighter weeks, harder runs and the test alone', ci.untouched && ci.kinds, ci.tot);
+  check('"A bit more" keeps the 10% rule', ci.ten, ci.tot);
+  check('No change offered for: no progress, pain, no heart rate, running too hard, or skipped runs', [ci.same, ci.hurt, ci.nohr, ci.hot, ci.few].every(x => x === false), ci);
+  check('A missed week 4 waits for the repeat', ci.missed === -1, ci.missed);
+  check('Week 8 gets its own check-in', ci.w8 === 7 && ci.r8 === true, [ci.w8, ci.r8]);
+  const wksBefore = await page.evaluate(() => JSON.stringify(window.__bigoh.S.runPlan.weeks));
+  await page.click('#checkIn');
+  check('The check-in shows the change before you agree to it', await page.isVisible('#moreTable') && await page.evaluate((b) => JSON.stringify(window.__bigoh.S.runPlan.weeks) === b, wksBefore));
+  await page.click('[data-act=checkMore]');
+  check('Agreeing adds the miles and closes the check-in', !(await page.isVisible('#checkIn')) && await page.evaluate((b) => JSON.stringify(window.__bigoh.S.runPlan.weeks) !== b, wksBefore));
+  await page.click('[data-act=planAll]'); await page.click('[data-act=checkUndo]');
+  check('The extra miles can be taken back out', await page.evaluate((b) => JSON.stringify(window.__bigoh.S.runPlan.weeks) === b, wksBefore));
+  await page.evaluate(() => { const B = window.__bigoh; B.S.runPlan.checks = {}; B.S.runPlan.marks[Object.keys(B.S.runs).sort().pop()] = 'mild'; B.render(); });
+  await page.click('#checkIn');
+  check('After pain the check-in says stay the course, with no extra on offer', await page.isVisible('#sheet >> text=Stay the course') && !(await page.isVisible('[data-act=checkMore]')));
+  await page.click('[data-act=checkStay]');
+  check('Staying changes nothing', !(await page.isVisible('#checkIn')) && await page.evaluate((b) => JSON.stringify(window.__bigoh.S.runPlan.weeks) === b, wksBefore));
+
   check('No script errors', errors.length === 0, errors);
   await browser.close();
   const fails = results.filter(r => !r.ok).length;
