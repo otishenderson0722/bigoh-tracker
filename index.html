@@ -198,6 +198,7 @@ function defaultState() {
     suppLog: {},     // 'YYYY-MM-DD' -> { suppId: true }
     quick: {},       // quick sets outside a workout: 'YYYY-MM-DD' -> [{id, name, w, r}]
     runs: {},        // runs & cardio: 'YYYY-MM-DD' -> [{id, type, dist, sec, avgHr, maxHr, kcal, ...}]
+    runPlan: null,   // running goal and 12-week plan (see RUNNING PLAN)
     hiit: {},        // interval timer sessions: 'YYYY-MM-DD' -> [{id, r: 'A'|'B', v: 'A1'.., sec, full}]
   };
 }
@@ -334,6 +335,9 @@ function migrate(s) {
     else if (!s.recipes.some(r => r.id === t.id || r.name === t.name)) s.recipes.push(starterRecipe(t));
     s.starters.push(t.id);
   }
+  const rp = s.runPlan; // running plan: drop anything that isn't a whole plan
+  if (rp && !(GOALS[(rp.goal || {}).race] && num(rp.goal.sec) > 0 && Array.isArray(rp.days) && Array.isArray(rp.weeks) && rp.weeks.length && rp.weeks.every(w => Array.isArray(w.runs) && w.runs.length) && /^\d{4}-\d\d-\d\d$/.test(rp.start))) s.runPlan = null;
+  if (s.runPlan && (!s.runPlan.marks || typeof s.runPlan.marks !== 'object')) s.runPlan.marks = {};
   s.recipes.sort((a, b) => a.name.localeCompare(b.name));
   return s;
 }
@@ -1637,7 +1641,7 @@ const raceRange = (t) => t.sec >= 5400 ? raceTime(t.lo) + ' to ' + raceTime(t.hi
 function renderRun() {
   const today = todayKey(), ft = raceFt(), P = predictRaces(today, ft), runs = allRuns().filter(isRun);
   const per = distUnit() === 'mi' ? 'mile' : 'km';
-  let h = '<h1>🏃 Run</h1><div class="card" id="raceCard">';
+  let h = '<h1>🏃 Run</h1>' + planCard() + '<div class="card" id="raceCard">';
   if (!P) {
     h += `<h2>If you raced today</h2><div class="muted">${runs.length ? `No timed runs of 1 mile or more in the last 6 weeks. Log one` : 'Log a run of 1 mile or more, with its time,'} and your race times for 5K, 10K, half marathon and marathon show up here.</div>`;
   } else {
@@ -1684,6 +1688,247 @@ function openRunHow() {
       <div class="spacer"></div><button class="primary big" data-act="runHrSave">Save</button>
       <div class="muted small" style="margin-top:8px">Typing Garmin's VO2 max in when you log a run helps the most.</div></div>
     <div class="muted small">Uses your runs from the last 6 weeks and allows for altitude and treadmill incline. It is an estimate, not a promise.</div>`);
+}
+
+/* =========================================================
+   RUNNING PLAN: a goal (race + time) and 12-week blocks.
+   S.runPlan = { goal: {race, sec}, days: [0-6], start: a Monday, block, base,
+                 weeks: [{ note, runs: [{ day, kind, mi, reps?, min? }] }], marks: { date: 'mild'|'sore' }, noStop, doc }
+   Distances are kept in miles. Which week you are in is worked out from the runs you
+   logged, so nothing has to be ticked off and a missed week simply comes around again.
+   ========================================================= */
+const GOALS = {
+  mile: { name: 'Mile', m: 1609.344, step: 30, maxLong: 6, maxEasy: 4 },
+  k5: { name: '5K', m: 5000, step: 120, maxLong: 7, maxEasy: 5 },
+  k10: { name: '10K', m: 10000, step: 300, maxLong: 9, maxEasy: 6 },
+  half: { name: 'Half marathon', m: 21097.5, step: 600, maxLong: 12, maxEasy: 6 },
+  mar: { name: 'Marathon', m: 42195, step: 1800, maxLong: 20, maxEasy: 8 },
+};
+const MI = 1609.344, PLAN_WEEKS = 12;
+// The first 12 weeks for someone whose longest recent run is about 3 miles. Other starting points are scaled from this.
+// The long run never grows more than 10% past the longest of the 4 weeks before it.
+const TPL_LONG = [3, 3, 3.3, 3, 3.5, 3.8, 4, 3.3, 4.3, 4.6, 5, 3.1];
+const TPL_EASY = [2, 2, 2.5, 2, 2.5, 2.5, 3, 2, 3, 3, 3, 2];
+const TPL_MID = [2, 2.5, 2.5, 2, 2.5, 3, 3, 2.5, 3, 3, 3, 2];
+const MID_FIRST = [0, 0, 0, 0, ['pick', 4], ['pick', 6], ['tempo', 2, 5], 0, ['tempo', 2, 8], ['tempo', 2, 8], ['tempo', 2, 10], ['test']];
+const MID_SPEED = [0, ['pick', 6], ['fast', 4], 0, ['fast', 5], ['fast', 6], ['tempo', 2, 10], 0, ['fast', 6], ['tempo', 3, 8], ['fast', 6], ['test']];
+const MID_LONG = [0, ['pick', 6], ['tempo', 2, 10], 0, ['tempo', 3, 8], ['tempo', 3, 8], ['tempo', 2, 12], 0, ['tempo', 3, 10], ['tempo', 2, 15], ['tempo', 3, 10], ['test']];
+const HARD = ['tempo', 'fast', 'test'];
+const monFirst = (a, b) => (a + 6) % 7 - (b + 6) % 7;
+const miTxt = (mi) => { const v = r1(mi * MI / unitM()); return v + ' ' + (distUnit() === 'mi' ? (v === 1 ? 'mile' : 'miles') : 'km'); };
+const runMi = (r) => num(r.dist) * unitM() / MI;
+function longestRun(asOf, days) { return Math.max(0, ...allRuns().filter(r => isRun(r) && r.d <= asOf && r.d > addDays(asOf, -days)).map(runMi)); }
+function goalNow(race) { // what you could run today at sea level, in seconds
+  const P = predictRaces(); if (!P) return 0;
+  return race === 'mile' ? P.times.k5.sec * Math.pow(MI / 5000, RACE_K) : P.times[race].sec;
+}
+function goalText(g) { return GOALS[g.race].name.toLowerCase().replace('5k', '5K').replace('10k', '10K') + ' under ' + fmtDur(g.sec); }
+function goalSteps(g, now) { // smaller goals on the way to the big one
+  const G = GOALS[g.race], out = [];
+  if (g.race === 'mile' || g.race === 'k5') { if (!(S.runPlan && S.runPlan.noStop)) out.push({ t: '5K without stopping', id: 'noStop' }); }
+  else for (const mi of { k10: [5], half: [6, 10], mar: [8, 13, 18] }[g.race]) if (longestRun(todayKey(), 60) < mi - 0.05) out.push({ t: 'A long run of ' + miTxt(mi) });
+  if (now > g.sec) {
+    let step = G.step; while ((now - g.sec) / step > 4) step *= 2;
+    const list = []; for (let t = Math.ceil(g.sec / step) * step; t < now - 1; t += step) if (t > g.sec) list.unshift(t);
+    for (const t of list) out.push({ t: G.name + ' under ' + fmtDur(t) });
+  }
+  out.push({ t: G.name + ' under ' + fmtDur(g.sec) });
+  return out;
+}
+function planRoles(days) { // which day is long, which is the faster one, and the rest are easy
+  const d = days.slice().sort(monFirst), long = d.includes(6) ? 6 : d.includes(0) ? 0 : d[d.length - 1];
+  const gap = (x) => { const g = Math.abs(x - long); return Math.min(g, 7 - g); };
+  const mid = d.filter(x => x !== long).sort((a, b) => gap(b) - gap(a) || monFirst(a, b))[0];
+  return d.map(x => ({ day: x, role: x === long ? 'long' : x === mid ? 'mid' : 'easy' }));
+}
+function buildPlan(goal, days, start, base, block, quiet) {
+  const G = GOALS[goal.race], roles = planRoles(days);
+  const k = base >= 2.7 && base <= 3.4 ? 1 : Math.max(1, base) / 3; // 1 = the template as it is
+  const fit = (v, max) => Math.max(1, Math.min(max, v * k));
+  const mids = block > 1 && quiet ? (goal.race === 'mile' || goal.race === 'k5' ? MID_SPEED : MID_LONG) : MID_FIRST;
+  const weeks = TPL_LONG.map((L, i) => ({
+    note: i === 3 || i === 7 ? 'lighter' : i === 11 ? 'test' : '',
+    runs: roles.map(({ day, role }) => {
+      if (role === 'long') return { day, kind: 'long', mi: r1(fit(L, G.maxLong)) };
+      if (role === 'easy') return { day, kind: 'easy', mi: Math.round(fit(TPL_EASY[i], G.maxEasy) * 2) / 2 };
+      let m = mids[i]; if (m && k < 0.85 && m[0] !== 'test') m = ['pick', 6]; // short distances: no room for harder parts yet
+      const mi = Math.round(fit(TPL_MID[i], G.maxEasy) * 2) / 2;
+      if (!m) return { day, kind: 'easy', mi };
+      if (m[0] === 'test') return { day, kind: 'test', mi: goal.race === 'mile' || k < 1 ? 1 : 3.1 };
+      return Object.assign({ day, kind: m[0], mi: m[0] === 'pick' ? mi : Math.max(2.5, mi), reps: m[1] }, m[2] ? { min: m[2] } : {});
+    }),
+  }));
+  return { goal, days: days.slice().sort(monFirst), start, block, base, weeks, marks: {}, noStop: false, doc: '' };
+}
+function planDate(ws, day) { return addDays(ws, (day + 6) % 7); }
+function matchWeek(p, i, ws, today) { // pair logged runs with the week's planned runs: same day first, then the nearest day
+  const ss = p.weeks[i].runs.map(r => ({ r, k: planDate(ws, r.day), done: null, off: false }));
+  const log = []; for (let n = 0; n < 7; n++) { const k = addDays(ws, n), L = (S.runs[k] || []).filter(isRun); if (L.length) log.push({ k, mi: L.reduce((s, r) => s + runMi(r), 0), sec: L.reduce((s, r) => s + (r.sec || 0), 0) }); }
+  for (const s of ss) { const j = log.findIndex(l => l.k === s.k); if (j >= 0) s.done = log.splice(j, 1)[0]; }
+  for (const l of log) {
+    const gap = (s) => Math.abs(parseKey(s.k) - parseKey(l.k));
+    const s = ss.filter(x => !x.done).sort((a, b) => gap(a) - gap(b))[0]; if (s) s.done = l;
+  }
+  for (const s of ss) if (!s.done) { if (p.marks[s.k] === 'sore') s.off = true; else if (s.k < today) s.missed = true; }
+  return ss;
+}
+function planTimeline(today = todayKey()) { // every calendar week from the start to the end of the plan
+  const p = S.runPlan, out = []; if (!p) return out;
+  let i = 0, ws = p.start, gone = 0;
+  const now = weekStart(today);
+  while (i < p.weeks.length && out.length < 200) {
+    const ss = matchWeek(p, i, ws, today), past = ws < now;
+    const row = { ws, i, ss, past, now: ws === now, repeat: out.some(o => o.i === i) };
+    out.push(row);
+    if (!past) { i++; gone = 0; }
+    else {
+      const need = ss.filter(s => !s.off).length, did = ss.filter(s => s.done).length;
+      if (did * 2 >= need && did > 0) { i++; gone = 0; }
+      else { row.missedWeek = true; gone++; if (gone > 1 && i > 0) i--; } // one missed week: do it again. More: step back a week each time.
+    }
+    ws = addDays(ws, 7);
+  }
+  return out;
+}
+function nextRunKey(today) { // the next planned day that is not marked off or already run
+  const p = S.runPlan;
+  for (let n = 0; n < 14; n++) { const k = addDays(today, n); if (p.days.includes(parseKey(k).getDay()) && p.marks[k] !== 'sore' && !(S.runs[k] || []).some(isRun)) return k; }
+  return '';
+}
+/* Turns a planned run into today's run: easier after pain or poor recovery, and never too big a jump. */
+function planRun(s, i, today = todayKey()) {
+  const p = S.runPlan, r = Object.assign({}, s.r), why = [];
+  if (s.k < today || s.done) return { r, why };
+  const marks = Object.keys(p.marks).filter(k => k <= s.k).sort();
+  const sore = marks.filter(k => p.marks[k] === 'sore').pop();
+  const recent = marks.some(k => k > addDays(s.k, -14));
+  const easy = (t) => { if (r.kind !== 'easy' && r.kind !== 'long') { r.kind = 'easy'; if (s.r.kind === 'test') r.mi = Math.max(2, r.mi); why.push(t); } };
+  if (recent) easy('Easy instead of fast, because something hurt in the last 2 weeks.');
+  if (s.k === today) { const rd = readiness(today); if (rd && rd.tired) easy('Easy instead of fast. ' + rd.msg.split('. ')[0] + '.'); }
+  if (sore && s.k === nextRunKey(today) && !allRuns().some(x => isRun(x) && x.d > sore && x.d <= today)) { r.mi = Math.max(1, r1(r.mi / 2)); why.push('Half the distance, because this is your first run back after pain.'); }
+  const long = Math.max(longestRun(today, 30), addDays(p.start, 14) > today ? num(p.base) : 0); // 10% rule
+  const cap = Math.max(1.5, Math.ceil(long * 11 - 1e-6) / 10);
+  if (s.k < addDays(today, 7) && r.mi > cap + 0.01) { r.mi = cap; why.push(`Shortened to stay within 10% of your longest run in the last 30 days${long ? ' (' + miTxt(long) + ')' : ''}.`); }
+  return { r, why };
+}
+function planPaces() { // easy = 16 to 30% slower than 5K pace; steady-hard = 10K to half marathon pace
+  const ft = num(((S.places || []).find(x => x.name === S.settings.lastPlace) || {}).ft), P = predictRaces(todayKey(), ft);
+  if (!P) return null;
+  const T = P.times, five = (x) => fmtDur(Math.round(x / 5) * 5), per = ' a ' + (distUnit() === 'mi' ? 'mile' : 'km');
+  const mx = P.mx, rhr = avgOf(series('rhr', addDays(todayKey(), -13), todayKey()).map(q => q.v)) || 60;
+  return { easy: five(T.k5.pace * 1.16) + ' to ' + five(T.k5.pace * 1.3) + per, tempo: five(T.k10.pace) + ' to ' + five(T.half.pace) + per,
+    q: fmtDur(T.k5.sec * Math.pow(MI / 5000, RACE_K) / 4), hr: mx ? r0(rhr + 0.75 * (mx.v - rhr)) : 0, high: ft > 3000 };
+}
+function runTitle(r) {
+  if (r.kind === 'test') return r.mi === 1 ? '1 timed mile' : 'Timed 5K';
+  return miTxt(r.mi) + { easy: ' easy', long: ', long and easy', pick: ' with pickups', tempo: ' with steady-hard parts', fast: ' with fast parts' }[r.kind];
+}
+const runIcon = (r) => ({ pick: ' ⚡', tempo: ' 🔥', fast: ' 🔥', test: ' ⏱️' }[r.kind] || '');
+function runHowTo(r, i) {
+  const p = S.runPlan, walk = p.block === 1 && num(p.base) < 5 && i < 4;
+  const easy = walk ? 'Run 4 minutes, walk 1 minute, and repeat.' : p.block === 1 && num(p.base) < 5 && i < 8 ? 'Run it all if it feels easy. Take a 1 minute walk whenever you need one.' : 'You should be able to talk in full sentences.';
+  if (r.kind === 'easy') return easy;
+  if (r.kind === 'long') return easy + (walk && i === 2 && r.mi >= 3.1 ? ' If everything feels good, try 5K without stopping.' : ' Slow is right.');
+  if (r.kind === 'pick') return `Easy, with ${r.reps} pickups: 15 seconds brisk and relaxed, then 90 seconds easy. Not a sprint.`;
+  if (r.kind === 'tempo') return `Warm up easy for 10 minutes. Then ${r.reps} times: ${r.min} minutes steady-hard (a few words, not a sentence), 3 minutes easy jog. Finish easy.`;
+  if (r.kind === 'fast') return `Warm up easy for 10 minutes. Then ${r.reps} times: 400 meters fast (one lap of a track), 400 meters easy jog. Finish easy.`;
+  return `Warm up easy for 10 minutes with a few pickups. Then time ${r.mi === 1 ? '1 mile' : '3.1 miles'}, starting a little slower than you think. Only if nothing hurts.`;
+}
+function runTarget(r, Z) {
+  if (!Z) return 'Go by feel. Log a timed run to see paces here.';
+  const t = r.kind === 'tempo' ? 'Steady-hard parts: about ' + Z.tempo : r.kind === 'fast' ? 'Each 400 meters: about ' + Z.q : r.kind === 'test' ? '' : 'About ' + Z.easy + (Z.hr ? ' · heart rate under ' + Z.hr : '');
+  return [t, 'flat route', Z.high ? 'paces allow for your altitude' : ''].filter(Boolean).join(' · ');
+}
+function planCard() {
+  const p = S.runPlan, today = todayKey();
+  if (!p) return `<div class="card" id="planCard"><h2>Running plan</h2><div class="muted">Pick a goal, like a mile or 5K time, and the app plans your runs week by week.</div><div class="spacer"></div><button class="primary big" data-act="rgOpen">🎯 Set a running goal</button></div>`;
+  const T = planTimeline(today), w = T.find(x => x.now), Z = planPaces(), step = goalSteps(p.goal, goalNow(p.goal.race))[0].t;
+  const links = `<div class="row wrap" style="margin-top:6px"><button class="ghost" data-act="planAll">See all ${p.weeks.length} weeks</button><button class="ghost" data-act="rgOpen">Change goal</button></div>`;
+  const goal = `<div class="muted small" style="margin:4px 0 8px">Goal: ${esc(goalText(p.goal))}${step.toLowerCase() === goalText(p.goal).toLowerCase() ? '' : ' · Next step: ' + esc(step)}</div>`;
+  if (!w && p.start > today) {
+    const f = T[0].ss[0];
+    return `<div class="card" id="planCard"><h2>Your running plan</h2>${goal}<div>Starts <b>${esc(parseKey(p.start).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))}</b>. First run: <b>${runTitle(f.r)}</b> on ${WEEKDAYS[f.r.day]}.</div><div class="muted small" style="margin-top:4px">Until then, keep any runs short and easy.</div>${links}</div>`;
+  }
+  if (!w) return `<div class="card" id="planCard"><h2>🎉 You finished your ${p.weeks.length} weeks</h2>${goal}<div>The next ${PLAN_WEEKS} weeks start from the runs you have logged.</div><div class="spacer"></div><button class="primary big" data-act="planNext">Build my next ${PLAN_WEEKS} weeks</button>${links}</div>`;
+  const next = w.ss.find(s => !s.done && !s.off && s.k >= today);
+  let h = `<div class="card" id="planCard"><div class="row between"><h2 style="margin:0">This week's plan</h2><span class="tag">Week ${w.i + 1} of ${p.weeks.length}</span></div>${goal}`;
+  if (w.repeat) h += `<div class="banner">${w.i === 0 || T.filter(x => x.past).slice(-1)[0].i === w.i ? 'You missed most of last week, so this is the same week again.' : 'You missed a couple of weeks, so the plan steps back a little.'}</div>`;
+  let need = 0, did = 0;
+  for (const s of w.ss) {
+    const { r, why } = planRun(s, w.i, today); if (!s.off) need += r.mi; if (s.done) did += s.done.mi;
+    const day = WEEKDAYS[s.r.day];
+    if (s === next) {
+      const mark = p.marks[s.k];
+      h += `<div id="nextRun" style="background:var(--card2);border-radius:12px;padding:12px;margin:8px 0"><div class="muted small">${s.k === today ? 'Today' : 'Next: ' + esc(parseKey(s.k).toLocaleDateString(undefined, { weekday: 'long' }))}</div>
+        <div style="font-size:24px;font-weight:700">${runTitle(r)}${runIcon(r)}</div><div>${esc(runHowTo(r, w.i))}</div>
+        <div class="muted small" style="margin-top:4px">${esc(runTarget(r, Z))}</div>${why.map(t => `<div class="small warn" style="margin-top:4px">${esc(t)}</div>`).join('')}${mark === 'mild' ? '<div class="small warn" style="margin-top:4px">You marked a mild ache. Stop if it gets worse.</div>' : ''}
+        ${HARD.includes(r.kind) && !p.doc ? '<div class="banner" style="margin:8px 0 0">Check with your doctor before the harder runs start. Until then, run this one easy. <button class="ghost" data-act="planDoc">I have checked</button></div>' : ''}
+        <div class="spacer"></div><button class="primary big" data-act="runLog">＋ Log ${s.k === today ? 'this' : 'a'} run</button>
+        <div class="row between wrap" style="margin-top:6px"><button class="ghost" data-act="runChecks">Before you run: my checks</button><button class="ghost" data-act="planSore">Something hurts</button></div></div>`;
+    } else h += `<div class="item" style="cursor:default"><div style="font-size:20px">${s.done ? '✅' : s.off ? '💤' : s.missed ? '➖' : '⬜'}</div><div class="grow"><div class="name">${day}: ${runTitle(r)}${runIcon(r)}</div><div class="muted small">${s.done ? 'Done: ' + (s.done.mi ? miTxt(s.done.mi) : 'run') + (s.done.sec ? ' in ' + fmtDur(s.done.sec) : '') + (s.done.k !== s.k ? ' on ' + WEEKDAYS[parseKey(s.done.k).getDay()] : '') : s.off ? 'Rest. Something hurt.' : s.missed ? "Missed. That's fine, don't double up." : why.length ? esc(why[0]) : ''}</div></div></div>`;
+  }
+  if (!next) h += `<div class="good" style="margin:8px 0">${w.ss.every(s => s.done) ? '🎉 All runs done this week.' : 'No more runs this week. Rest up.'}</div>`;
+  h += `<div class="bar" style="margin-top:8px"><i style="width:${Math.min(100, need ? did / need * 100 : 0)}%"></i></div><div class="muted small" style="margin-top:4px">${r1(did * MI / unitM())} of ${miTxt(need)} this week</div>`;
+  if (!p.noStop && (p.goal.race === 'mile' || p.goal.race === 'k5') && longestRun(today, 60) >= 3.1 && w.i >= 2) h += `<button class="big" style="margin-top:8px" data-act="planNoStop">I ran a 5K without stopping</button>`;
+  return h + links + '</div>';
+}
+function openPlanAll() {
+  const p = S.runPlan, today = todayKey(), T = planTimeline(today); if (!p) return;
+  const days = p.weeks[0].runs.map(r => r.day);
+  const cell = (s, i) => { const { r } = planRun(s, i, today); return `<td>${s.done ? '✅' : s.off ? '💤' : s.missed ? '➖' : r.kind === 'test' ? '⏱️ ' + (r.mi === 1 ? 'mile' : '5K') : r1(r.mi * MI / unitM()) + runIcon(r)}</td>`; };
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Your ${p.weeks.length} weeks</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="card" style="overflow-x:auto"><table id="planTable"><tr><th>Week</th>${days.map(d => `<th>${WEEKDAYS[d]}</th>`).join('')}<th>${distUnit() === 'mi' ? 'Miles' : 'Km'}</th></tr>
+    ${T.map(w => `<tr${w.now ? ' style="background:#173a2a"' : ''}><td><b>${w.i + 1}</b> <span class="muted" style="font-size:11px">${w.missedWeek ? 'missed' : w.repeat ? 'again' : p.weeks[w.i].note}</span><div class="muted" style="font-size:11px">${shortDate(w.ws)}</div></td>${w.ss.map(s => cell(s, w.i)).join('')}<td><b>${r1((w.past ? w.ss.reduce((a, s) => a + (s.done ? s.done.mi : 0), 0) : w.ss.reduce((a, s) => a + planRun(s, w.i, today).r.mi, 0)) * MI / unitM())}</b></td></tr>`).join('')}</table>
+    <div class="muted small" style="margin-top:8px">⚡ short pickups · 🔥 harder parts · ⏱️ timed run, not counting the warm up. The rest is easy.</div></div>
+    <div class="card"><h2>Steps to your goal</h2>${goalSteps(p.goal, goalNow(p.goal.race)).map((x, n) => `<div class="item" style="cursor:default"><div class="grow">${n + 1}. ${esc(x.t)}</div>${n ? '' : '<b class="good">now</b>'}</div>`).join('')}</div>
+    <div class="card"><h2>The plan adjusts to you</h2><div class="small">• Miss most of a week and that week comes around again.<br>• Tap "Something hurts" and runs turn easy, shorter or off.<br>• A poor recovery day (resting heart rate or HRV) turns a fast run easy.<br>• No run is more than 10% longer than your longest in the last 30 days.</div></div>
+    <button class="danger big" data-act="planStop">Stop this plan</button>`);
+}
+function openRunGoal() {
+  const p = S.runPlan;
+  UI.rg = { race: p ? p.goal.race : 'mile', days: p ? p.days.slice() : [1, 3, 6], sec: p ? p.goal.sec : 0, base: '' };
+  drawRunGoal();
+}
+function readRunGoal() { const g = UI.rg, v = (id) => Math.max(0, Math.floor(num(($('#' + id) || {}).value))); if (!$('#rgM')) return; g.sec = v('rgH') * 3600 + v('rgM') * 60 + v('rgS'); g.base = $('#rgBase').value; }
+function drawRunGoal() {
+  const g = UI.rg, long = g.race !== 'mile' && g.race !== 'k5', lr = longestRun(todayKey(), 30);
+  const box = (id, v, l) => `<div><input id="${id}" type="number" inputmode="numeric" min="0" value="${v}" placeholder="0"><div class="muted small">${l}</div></div>`;
+  const top = $('#sheet').scrollTop;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Set a running goal</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="card"><h2>What do you want to do?</h2><div class="row wrap">${Object.keys(GOALS).map(k => `<button class="pill${g.race === k ? ' on' : ''}" data-act="rgRace" data-r="${k}">${k === 'half' ? 'Half' : GOALS[k].name}</button>`).join('')}</div>
+      <label>In under</label><div class="${long ? 'timebox' : 'grid2 timebox'}" style="grid-template-columns:${long ? '1fr 1fr 1fr' : '1fr 1fr'}">${long ? box('rgH', g.sec >= 3600 ? Math.floor(g.sec / 3600) : '', 'hours') : ''}${box('rgM', g.sec ? Math.floor(g.sec % 3600 / 60) : '', 'minutes')}${box('rgS', g.sec ? String(g.sec % 60).padStart(2, '0') : '', 'seconds')}</div></div>
+    <div class="card"><h2>Which days?</h2><div class="row wrap">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button class="pill${g.days.includes(d) ? ' on' : ''}" data-act="rgDay" data-d="${d}">${WEEKDAYS[d]}</button>`).join('')}</div><div class="muted small" style="margin-top:6px">Pick 2 to 5. Three is plenty when you also lift.</div>
+      <label for="rgBase">Longest run in the last 30 days (${distUnit() === 'mi' ? 'miles' : 'km'})</label><input id="rgBase" type="number" inputmode="decimal" step="any" value="${esc(g.base !== '' ? g.base : lr ? r1(lr * MI / unitM()) : '')}" placeholder="e.g. 3"></div>
+    <div class="card"><h2>Can I get there?</h2><div id="rgCan"></div></div>
+    <button class="primary big" data-act="rgSave">${S.runPlan ? 'Save' : 'Make my plan'}</button><div class="spacer"></div><div class="muted small">After ${PLAN_WEEKS} weeks, the app looks at your runs and builds the next ${PLAN_WEEKS}. It is a general plan, not medical advice.</div>`);
+  $('#sheet').scrollTop = top;
+  const upd = () => { readRunGoal(); $('#rgCan').innerHTML = canIText(g); };
+  ['rgH', 'rgM', 'rgS'].forEach(id => { const e = $('#' + id); if (e) { e.addEventListener('input', upd); e.addEventListener('focus', () => setTimeout(() => e.select(), 0)); } });
+  $('#rgCan').innerHTML = canIText(g);
+}
+function goalOk(g) { const pace = g.sec / (GOALS[g.race].m / MI); return pace >= 220 && pace <= 1500; }
+function canIText(g) {
+  if (!g.sec) return '<span class="muted">Type a time above.</span>';
+  if (!goalOk(g)) return '<span class="warn">Check the time. That does not look right for this distance.</span>';
+  const now = goalNow(g.race); if (!now) return 'Log a timed run of 1 mile or more, and the app will show how close you are. You can still make a plan.';
+  if (now <= g.sec) return `Today you'd run about <b>${raceTime(now)}</b>, so you may already be able to do this. The plan gets you there safely.`;
+  const gap = 1 - g.sec / now;
+  return `<div>Today you'd run about <b>${raceTime(now)}</b>. ${gap > 0.08 ? 'This is a long-term goal, likely more than one round of 12 weeks, so the app plans it in steps:' : 'That is close, so it is a fair goal for the months ahead. The steps:'}</div>${goalSteps(g, now).map((x, n) => `<div class="item" style="cursor:default"><div class="grow">${n + 1}. ${esc(x.t)}</div>${n ? '' : '<b class="good">now</b>'}</div>`).join('')}`;
+}
+function planStartDay() { const t = todayKey(), m = weekStart(t); return m === t ? t : addDays(m, 7); }
+const DEFAULT_CHECKS = ['Walk 5 minutes to warm up', 'Nothing hurts more than 2 out of 10', 'My route is flat'];
+function openRunChecks(edit) {
+  const L = Array.isArray(S.settings.runChecks) && S.settings.runChecks.length ? S.settings.runChecks : DEFAULT_CHECKS;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Before you run</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    ${edit ? `<label for="rcTxt">One check on each line</label><textarea id="rcTxt" style="min-height:180px">${esc(L.join('\n'))}</textarea><div class="spacer"></div><button class="primary big" data-act="checksSave">Save</button><div class="muted small" style="margin-top:8px">Your list stays on this phone.</div>`
+    : `<div class="card">${L.map(t => `<label class="row" style="color:var(--text);font-size:17px;margin:0;padding:10px 0"><input type="checkbox" style="width:26px;height:26px;flex:none"> <span>${esc(t)}</span></label>`).join('')}</div><div class="muted small" style="margin-bottom:8px">If one of these is a no, tap "Something hurts" on the plan or skip today.</div><button class="big" data-act="checksEdit">✏️ Change my list</button>`}`);
+}
+function openPlanSore() {
+  openSheet(`<div class="sheethead"><h2 style="margin:0">Something hurts</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <button class="big" data-act="soreSet" data-m="mild">A mild ache<br><span class="small">2 out of 10 or less. Fast runs turn easy for 2 weeks.</span></button><div class="spacer"></div>
+    <button class="big" data-act="soreSet" data-m="sore">Worse than that, or a sharp or pulling pain<br><span class="small">No run today. The first run back is half the distance.</span></button><div class="spacer"></div>
+    ${S.runPlan.marks[todayKey()] ? '<button class="big" data-act="soreSet" data-m="">Clear today\'s mark</button><div class="spacer"></div>' : ''}
+    <div class="muted small">Swelling, limping, or pain that lasts a week: stop running and get it checked. Chest pain, fainting or bad shortness of breath: call 911.</div>`);
 }
 
 /* Rate my run / walk / ride… (0-100).
@@ -2506,7 +2751,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-24 run-tab';
+const APP_VERSION = '2026-12-24 run-plan';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
@@ -3316,6 +3561,38 @@ const actions = {
   runEdit: (el) => { const f = findRun(el.dataset.id); if (f) openRunForm(f.r, null, f.k); },
   runLog: () => openRunForm(null, 'Run', todayKey()),
   runHow: () => openRunHow(),
+  rgOpen: () => openRunGoal(),
+  rgRace: (el) => { readRunGoal(); if (UI.rg.race !== el.dataset.r) { UI.rg.race = el.dataset.r; UI.rg.sec = 0; } drawRunGoal(); },
+  rgDay: (el) => { readRunGoal(); const d = +el.dataset.d, a = UI.rg.days, i = a.indexOf(d); if (i >= 0) a.splice(i, 1); else a.push(d); drawRunGoal(); },
+  rgSave: () => {
+    readRunGoal(); const g = UI.rg, p = S.runPlan;
+    if (!g.sec) { toast('Type the time you want to beat'); return; }
+    if (!goalOk(g)) { toast('Check the time. It does not look right.'); return; }
+    if (g.days.length < 2 || g.days.length > 5) { toast('Pick 2 to 5 days'); return; }
+    const days = g.days.slice().sort(monFirst), goal = { race: g.race, sec: g.sec };
+    if (p && p.goal.race === g.race && p.days.join() === days.join()) p.goal = goal; // only the time changed: keep the weeks
+    else {
+      if (p && p.start <= todayKey() && !confirm('This makes a new plan and replaces the one you have. Your logged runs stay. Go ahead?')) return;
+      const base = num(g.base) * unitM() / MI; if (base > 30) { toast('Check your longest run'); return; }
+      const start = p && p.start > todayKey() ? p.start : planStartDay();
+      S.runPlan = Object.assign(buildPlan(goal, days, start, base || 1, 1, false), p ? { noStop: p.noStop, doc: p.doc, marks: p.marks } : {});
+    }
+    save(); closeSheet(); render(); window.scrollTo(0, 0); toast('Plan saved');
+  },
+  planNext: () => {
+    const p = S.runPlan, t = todayKey(), quiet = !Object.keys(p.marks).some(k => k > addDays(t, -56));
+    S.runPlan = Object.assign(buildPlan(p.goal, p.days, planStartDay(), longestRun(t, 30) || 1, p.block + 1, quiet), { noStop: p.noStop, doc: p.doc, marks: p.marks });
+    save(); render(); toast('Your next 12 weeks are ready');
+  },
+  planAll: () => openPlanAll(),
+  planStop: () => { if (!confirm('Stop this plan? Your logged runs stay.')) return; S.runPlan = null; save(); closeSheet(); render(); },
+  planDoc: () => { S.runPlan.doc = todayKey(); save(); render(); },
+  planNoStop: () => { S.runPlan.noStop = true; save(); render(); toast('🎉 Great work!'); },
+  planSore: () => openPlanSore(),
+  soreSet: (el) => { const m = S.runPlan.marks, t = todayKey(); if (el.dataset.m) m[t] = el.dataset.m; else delete m[t]; save(); closeSheet(); render(); toast(el.dataset.m === 'sore' ? 'No run today. Rest up.' : 'Saved'); },
+  runChecks: () => openRunChecks(),
+  checksEdit: () => openRunChecks(true),
+  checksSave: () => { S.settings.runChecks = $('#rcTxt').value.split('\n').map(x => x.replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean).slice(0, 15); save(); openRunChecks(); toast('Saved'); },
   racePlace: () => openRacePlace(),
   racePick: (el) => { S.settings.racePlace = el.dataset.name; save(); closeSheet(); render(); },
   runHrSave: () => {
@@ -3683,7 +3960,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { predictRaces, vo2RaceSec, get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { buildPlan, planTimeline, planRun, planRoles, goalSteps, predictRaces, vo2RaceSec, get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>
