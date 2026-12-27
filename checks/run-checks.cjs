@@ -8,7 +8,7 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   nutriments: { 'energy-kcal_100g': 539, proteins_100g: 6.3, carbohydrates_100g: 57.5, fat_100g: 30.9, fiber_100g: 0, sugars_100g: 56.3, sodium_100g: 0.0428 } } };
 
 (async () => {
-  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + y4m] });
+  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + y4m] });
   const ctx = await browser.newContext({ ...devices['iPhone 13'], permissions: ['camera'] });
   const page = await ctx.newPage();
   const errors = [];
@@ -1119,6 +1119,69 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('After pain the check-in says stay the course, with no extra on offer', await page.isVisible('#sheet >> text=Stay the course') && !(await page.isVisible('[data-act=checkMore]')));
   await page.click('[data-act=checkStay]');
   check('Staying changes nothing', !(await page.isVisible('#checkIn')) && await page.evaluate((b) => JSON.stringify(window.__bigoh.S.runPlan.weeks) === b, wksBefore));
+
+  // See it in 3D
+  // The app only keeps offline copies on https, so switch that on by hand here, like on the phone.
+  await page.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); });
+  await page.reload();
+  await page.waitForFunction(() => window.__bigoh && window.__bigoh.S && navigator.serviceWorker.controller);
+  const files3d = await page.evaluate(async () => {
+    const B = window.__bigoh, info = await (await fetch('three-d/moves.json')).json(), bad = [], gear = new Set();
+    const ids = [...new Set(Object.values(B.MOVES_3D).map(x => x[0]))];
+    for (const id of ids) {
+      const r = await fetch(`three-d/clips/${id}-male.bin`);
+      if (!r.ok || !info[id] || !info[id].muscles.length) { bad.push(id); continue; }
+      const b = await r.arrayBuffer(), h = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 8, new DataView(b).getUint32(4, true) - 8)));
+      gear.add('rigs/' + h.rig);
+      for (const g of [h.prop, h.stationary, ...(h.pieces || []).map(p => p[0]), ...(h.rigid || [])]) if (g) gear.add('equipment/' + g);
+    }
+    for (const g of gear) for (const e of ['.json', '.bin']) if (!(await fetch('three-d/' + g + e, { method: 'HEAD' })).ok) bad.push(g + e);
+    const trx = ['Wide Row', 'Underhand Row', 'Close-Grip Row', 'Switch-Grip Row', 'Single-Arm Row', 'High Row', 'Y-Fly', 'Chest Press', 'Bicep Curl', 'Triceps Extension', 'Squat', 'Max-Rep Row'];
+    return { bad, n: ids.length, trx: trx.filter(t => !B.has3d('TRX ' + t)) };
+  });
+  check('3D: every matched exercise has all its 3D files', files3d.n > 100 && !files3d.bad.length, files3d);
+  check('3D: all 12 TRX moves have a 3D view', !files3d.trx.length, files3d.trx);
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.slot = 1; B.S.workouts[B.UI.date] = { day: 0, name: '3D test', exercises: ['TRX Wide Row', 'Heavy Pants', 'Hammer Curls'].map(name => ({ name, sets: [{ w: '', r: '' }] })) }; B.UI.tab = 'workout'; B.render(); });
+  check('3D: the button shows on matching exercises in a workout only', (await page.$$eval('[data-act=see3d]', b => b.map(x => x.dataset.n).join())) === 'TRX Wide Row,Hammer Curls');
+  const ready3d = () => page.waitForSelector('#v3Ctl [data-act=v3Play]', { timeout: 30000 }).then(() => true, () => false);
+  await page.click('#exCard0 [data-act=see3d]');
+  check('3D: opens from a workout', await ready3d(), await page.textContent('#sheet'));
+  check('3D: says how your grip differs from the 3D body', /palms down/.test(await page.textContent('#v3Note')));
+  await page.click('[data-act=v3Play]');
+  const colors = await page.evaluate(() => {
+    const p = window.__bigoh.view3d.player; p.renderer.render(p.scene, p.camera);
+    const c = document.createElement('canvas'); c.width = c.height = 60; const x = c.getContext('2d'); x.drawImage(p.canvas, 0, 0, 60, 60);
+    const d = x.getImageData(0, 0, 60, 60).data, s = new Set(); for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) s.add(d[i] >> 4 << 8 | d[i + 1] >> 4 << 4 | d[i + 2] >> 4); return s.size;
+  });
+  check('3D: the body is really drawn', colors > 10, colors);
+  check('3D: Pause stops it and offers Play', await page.evaluate(() => !window.__bigoh.view3d.player.playing) && /Play/.test(await page.textContent('[data-act=v3Play]')));
+  await page.click('[data-act=v3Slow]');
+  check('3D: Slow it down works', await page.evaluate(() => window.__bigoh.view3d.player.speed === 0.4));
+  await page.click('.v3Form.bad >> nth=0');
+  check('3D: a common mistake can be shown', await page.evaluate(() => { const p = window.__bigoh.view3d.player; return p.wrong && !!p.mistake; }) && (await page.getAttribute('.v3Form.bad >> nth=0', 'aria-pressed')) === 'true');
+  await page.click('.v3Form >> nth=0');
+  check('3D: back to good form', await page.evaluate(() => !window.__bigoh.view3d.player.wrong));
+  await page.click('#sheet [data-act=closeSheet]');
+  check('3D: closing it shuts the 3D player down', await page.evaluate(() => window.__bigoh.view3d === null));
+  await ctx.setOffline(true);
+  await page.click('#exCard0 [data-act=see3d]');
+  check('3D: a move you opened before works with no internet', await ready3d(), await page.textContent('#sheet'));
+  await page.click('#sheet [data-act=closeSheet]');
+  await ctx.setOffline(false);
+  await page.evaluate(() => caches.delete('bigoh-3d-1'));
+  await ctx.route('**/three-d/clips/**', r => r.abort());
+  await page.click('#exCard2 [data-act=see3d]');
+  check('3D: with no internet the first time, it says so and offers Try again', await page.waitForSelector('#v3Fail', { timeout: 30000 }).then(() => true, () => false));
+  await ctx.unroute('**/three-d/clips/**');
+  await page.click('#v3Fail [data-act=see3d]');
+  check('3D: Try again works', await ready3d(), await page.textContent('#sheet'));
+  await page.click('#sheet [data-act=closeSheet]');
+  await page.click('#exCard0 [data-act=exInfo]');
+  await page.click('#sheet [data-act=see3d]');
+  await ready3d();
+  await page.click('#sheet >> text=‹ Back');
+  check('3D: opens from the how-to page, and Back returns there', await page.isVisible('#sheet >> text=How to do it') && await page.evaluate(() => window.__bigoh.view3d === null));
+  await page.click('#sheet [data-act=closeSheet]');
 
   check('No script errors', errors.length === 0, errors);
   await browser.close();
