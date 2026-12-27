@@ -15,9 +15,10 @@ Private, free food and fitness tracker for iPhone. Everything is saved on the ph
 - Smart calorie check (uses your real intake and weight trend)
 - Body measurements and progress photos (photos stay on the phone)
 - Exercise library: 870+ exercises with pictures and how-to steps
+- See it in 3D: 170+ exercises (TRX, dumbbell, band, bodyweight) on a 3D body you can turn, with good form and common mistakes
 - Calendar reminders (reminders/*.ics)
 - Backup and restore (JSON), food log export (CSV)
 
-Credits: exercises and pictures from Free Exercise DB (github.com/yuhonas/free-exercise-db), public domain (see exercises-LICENSE.md). Barcode reading by ZXing (Apache-2.0). Food data from Open Food Facts.
+Credits: exercises and pictures from Free Exercise DB (github.com/yuhonas/free-exercise-db), public domain (see exercises-LICENSE.md). 3D moves from TalktoFit 3D Exercises by Mustafa Cihat Aykaş, benches from gym3d by devteamdrew, drawn with three.js, all MIT (see three-d/LICENSES.txt). Barcode reading by ZXing (Apache-2.0). Food data from Open Food Facts.
 
 Open it in Safari, tap Share, then Add to Home Screen.

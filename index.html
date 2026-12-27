@@ -83,6 +83,12 @@
   body.typing nav.tabs { display: none; }
   #sheetWrap { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; z-index: 20; }
   #sheetWrap.open { display: block; }
+  #v3Box { position: relative; height: 46vh; min-height: 260px; background: var(--card2); overflow: hidden; }
+  #v3Canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  #v3Msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .v3Form { margin-top: 6px; text-align: left; }
+  .v3Form.on, [data-act=v3Slow].on { outline: 2px solid var(--accent); }
+  .v3Form.bad.on { outline-color: var(--bad); }
   #sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 92vh; overflow-y: auto; background: var(--bg);
     border-radius: 18px 18px 0 0; padding: 16px 14px calc(20px + var(--safe-bot)); max-width: 640px; margin: 0 auto; }
   .sheethead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
@@ -2133,6 +2139,7 @@ function renderWorkout() {
       <button class="ghost" data-act="exMove" data-ei="${ei}" data-d="1" aria-label="Move down" ${ei === w.exercises.length - 1 ? 'disabled style="opacity:.3"' : ''}>▼</button>
       <button class="ghost" data-act="exInfo" data-ei="${ei}" aria-label="How to do it">ⓘ</button><button class="ghost" data-act="exMenu" data-ei="${ei}">•••</button></div></div>
       ${ex.was ? `<div class="small" style="color:var(--blue)">🔄 instead of ${esc(ex.was)}</div>` : ''}
+      ${has3d(ex.name) ? `<button class="ghost small" style="padding-left:0" data-act="see3d" data-n="${esc(ex.name)}">🧍 See it in 3D</button>` : ''}
       <div class="muted small">${last ? 'Last time (' + shortDate(last.date) + '): ' + setsText(last.sets) : 'First time logging this one.'}</div>
       ${tg ? `<div class="small" style="margin-top:4px">🎯 Today: <b>${esc(targetText(tg))}</b> <span class="muted">${esc(tg.why)}</span></div>
         ${ex.sets.some(s => (s.w === '' || s.w == null) && (s.r === '' || s.r == null)) ? `<button class="ghost small" data-act="useTarget" data-ei="${ei}">✓ I did the target (fill in the empty sets)</button>` : ''}` : ''}
@@ -2814,7 +2821,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-24 plan-check-in';
+const APP_VERSION = '2026-12-27 see-it-in-3d';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
@@ -3272,8 +3279,235 @@ function listLib() {
   const el = $('#libList'); if (!el || !EX) return;
   const m = libMatches();
   el.innerHTML = `<div class="muted small">${m.length} exercise${m.length === 1 ? '' : 's'}</div>` +
-    m.slice(0, lib.shown).map(e => `<div class="item" data-act="libShow" data-id="${esc(e.id)}">${e.im ? `<img loading="lazy" src="${EX_BASE + e.id}/0.jpg" alt="" style="width:64px;height:48px;object-fit:cover;border-radius:6px;background:#fff;flex:none">` : '<div style="width:64px;height:48px;border-radius:6px;background:var(--card2);flex:none;display:flex;align-items:center;justify-content:center;font-size:22px">🏋️</div>'}<div class="grow"><div class="name">${esc(e.n)}</div><div class="muted small">${cap(e.p.join(', '))} · ${cap(e.eq)}</div></div></div>`).join('') +
+    m.slice(0, lib.shown).map(e => `<div class="item" data-act="libShow" data-id="${esc(e.id)}">${e.im ? `<img loading="lazy" src="${EX_BASE + e.id}/0.jpg" alt="" style="width:64px;height:48px;object-fit:cover;border-radius:6px;background:#fff;flex:none">` : '<div style="width:64px;height:48px;border-radius:6px;background:var(--card2);flex:none;display:flex;align-items:center;justify-content:center;font-size:22px">🏋️</div>'}<div class="grow"><div class="name">${esc(e.n)}</div><div class="muted small">${cap(e.p.join(', '))} · ${cap(e.eq)}${has3d(e.n) ? ' · <span style="color:var(--blue)">3D</span>' : ''}</div></div></div>`).join('') +
     (m.length > lib.shown ? '<button class="big" data-act="libMore">Show more</button>' : '');
+}
+/* =========================================================
+   3D VIEW (moves and player from TalktoFit 3D Exercises, MIT, see three-d/SOURCE.md)
+   App exercise name: [3D move, how yours differs from the 3D body].
+   three-d/build.mjs reads this list, so run it again after adding a line.
+   ========================================================= */
+const MOVES_3D = {
+  "TRX Wide Row": ["suspension-row", "The 3D body uses a normal grip. Yours: palms down, hands wider than your shoulders, elbows out."],
+  "TRX Underhand Row": ["suspension-row", "The 3D body has palms facing in. Yours: palms facing up."],
+  "TRX Close-Grip Row": ["suspension-row"],
+  "TRX Switch-Grip Row": ["suspension-row", "The 3D body keeps one grip. Yours: switch grips every 2 reps."],
+  "TRX Single-Arm Row": ["suspension-single-arm-row"],
+  "TRX High Row": ["suspension-face-pull"],
+  "TRX Y-Fly": ["suspension-y-raise"],
+  "TRX Chest Press": ["suspension-chest-press"],
+  "TRX Bicep Curl": ["suspension-biceps-curl"],
+  "TRX Triceps Extension": ["suspension-standing-triceps-extension"],
+  "TRX Squat": ["suspension-squat"],
+  "TRX Max-Rep Row": ["suspension-row", "The 3D body uses a normal grip. Yours: palms down, like the wide row."],
+  "Suspended Push-Up": ["suspension-chest-press", "The 3D body stands and leans. The lower your body, the closer it is to a push-up."],
+  "Suspended Row": ["suspension-row"],
+  "Inverted Row with Straps": ["suspension-inverted-row"],
+  "Suspended Fallout": ["suspension-kneeling-rollout", "The 3D body is on its knees, which is the easier version."],
+  "Suspended Reverse Crunch": ["suspension-knee-tuck"],
+  "Suspended Split Squat": ["suspension-lunge"],
+  "Dumbbell Bench Press": ["dumbbell-bench-press"],
+  "Dumbbell Bench Press with Neutral Grip": ["neutral-grip-dumbbell-bench-press"],
+  "Incline Dumbbell Press": ["dumbbell-incline-bench-press"],
+  "Decline Dumbbell Bench Press": ["dumbbell-decline-bench-press"],
+  "Dumbbell Floor Press": ["floor-press"],
+  "One Arm Dumbbell Bench Press": ["dumbbell-single-arm-chest-press"],
+  "Dumbbell Flyes": ["dumbbell-chest-fly"],
+  "Incline Dumbbell Flyes": ["dumbbell-incline-chest-fly"],
+  "Incline Dumbbell Flyes - With A Twist": ["incline-dumbbell-fly-with-twist"],
+  "Decline Dumbbell Flyes": ["dumbbell-decline-chest-fly"],
+  "Bent-Arm Dumbbell Pullover": ["dumbbell-pullover"],
+  "Straight-Arm Dumbbell Pullover": ["dumbbell-pullover", "Yours: keep your arms straighter than the 3D body does."],
+  "Tate Press": ["tate-press"],
+  "Lying Dumbbell Tricep Extension": ["dumbbell-skullcrusher"],
+  "Decline Dumbbell Triceps Extension": ["dumbbell-decline-skullcrusher"],
+  "Tricep Dumbbell Kickback": ["dumbbell-tricep-kickback"],
+  "Seated Triceps Press": ["dumbbell-seated-overhead-tricep-extension"],
+  "Bench Dips": ["bench-dips"],
+  "Pushups": ["push-up"],
+  "Push-Up Wide": ["wide-push-up"],
+  "Push-Ups - Close Triceps Position": ["diamond-push-ups"],
+  "Push-Ups With Feet Elevated": ["decline-push-up"],
+  "Decline Push-Up": ["decline-push-up"],
+  "Incline Push-Up": ["incline-push-up"],
+  "Incline Push-Up Medium": ["incline-push-up"],
+  "Incline Push-Up Close-Grip": ["close-grip-incline-push-up"],
+  "Incline Push-Up Wide": ["wide-incline-push-up"],
+  "Incline Push-Up Reverse Grip": ["reverse-grip-incline-push-up"],
+  "Close-Grip Push-Up off of a Dumbbell": ["dumbbell-close-grip-push-up"],
+  "Dumbbell Squat": ["dumbbell-squat"],
+  "Plie Dumbbell Squat": ["dumbbell-sumo-squat"],
+  "Goblet Squat": ["dumbbell-goblet-squat"],
+  "Bodyweight Squat": ["bodyweight-squat"],
+  "Freehand Jump Squat": ["jump-squats"],
+  "Stiff-Legged Dumbbell Deadlift": ["dumbbell-stiff-leg-deadlift"],
+  "Dumbbell Rear Lunge": ["dumbbell-reverse-lunge"],
+  "Dumbbell Lunges": ["dumbbell-alternating-forward-lunge"],
+  "Bodyweight Walking Lunge": ["walking-lunge"],
+  "Dumbbell Step Ups": ["dumbbell-step-up-low"],
+  "Step-up with Knee Raise": ["step-up-with-knee-drive"],
+  "Standing Dumbbell Calf Raise": ["kettlebell-calf-raise", "The 3D body holds kettlebells. Yours: dumbbells at your sides."],
+  "Dumbbell Bicep Curl": ["dumbbell-curl"],
+  "Dumbbell Alternate Bicep Curl": ["dumbbell-curl", "The 3D body curls both arms at once. Yours: one arm, then the other."],
+  "Seated Dumbbell Curl": ["seated-dumbbell-curl"],
+  "Incline Dumbbell Curl": ["dumbbell-incline-curl"],
+  "Incline Hammer Curls": ["dumbbell-incline-hammer-curl"],
+  "Hammer Curls": ["dumbbell-hammer-curl"],
+  "Alternate Hammer Curl": ["alternating-hammer-curl"],
+  "Cross Body Hammer Curl": ["cross-body-hammer-curl"],
+  "Concentration Curls": ["dumbbell-concentration-curl"],
+  "Zottman Curl": ["zottman-curl"],
+  "Spider Curl": ["spider-curl"],
+  "One Arm Dumbbell Preacher Curl": ["dumbbell-single-arm-incline-bench-preacher-curl"],
+  "Two-Arm Dumbbell Preacher Curl": ["dumbbell-preacher-curl"],
+  "Preacher Hammer Dumbbell Curl": ["dumbbell-hammer-preacher-curl"],
+  "Seated Dumbbell Palms-Up Wrist Curl": ["dumbbell-wrist-curl"],
+  "Seated Dumbbell Palms-Down Wrist Curl": ["dumbbell-wrist-extension"],
+  "One-Arm Dumbbell Row": ["dumbbell-single-arm-row"],
+  "Bent Over Two-Dumbbell Row": ["dumbbell-row-bilateral"],
+  "Bent Over Two-Dumbbell Row With Palms In": ["dumbbell-row-bilateral"],
+  "Dumbbell Incline Row": ["chest-supported-dumbbell-row"],
+  "Dumbbell Shoulder Press": ["dumbbell-seated-overhead-press"],
+  "Seated Dumbbell Press": ["dumbbell-seated-overhead-press"],
+  "Standing Dumbbell Press": ["standing-dumbbell-overhead-press"],
+  "Standing Palms-In Dumbbell Press": ["standing-neutral-grip-dumbbell-overhead-press"],
+  "Standing Alternating Dumbbell Press": ["standing-alternating-dumbbell-overhead-press"],
+  "Dumbbell One-Arm Shoulder Press": ["single-arm-dumbbell-overhead-press"],
+  "Standing Palm-In One-Arm Dumbbell Press": ["dumbbell-single-arm-neutral-overhead-press"],
+  "Arnold Dumbbell Press": ["arnold-press"],
+  "Side Lateral Raise": ["dumbbell-lateral-raise"],
+  "Seated Side Lateral Raise": ["dumbbell-seated-lateral-raises"],
+  "Side Laterals to Front Raise": ["lateral-raise-to-front-raise"],
+  "Front Dumbbell Raise": ["dumbbell-front-raise"],
+  "Front Two-Dumbbell Raise": ["dumbbell-front-raise"],
+  "Front Incline Dumbbell Raise": ["dumbbell-incline-front-raise"],
+  "One-Arm Incline Lateral Raise": ["single-arm-incline-lateral-raise"],
+  "Lying One-Arm Lateral Raise": ["lying-single-arm-lateral-raise"],
+  "Dumbbell Lying One-Arm Rear Lateral Raise": ["dumbbell-lying-single-arm-rear-lateral-raise"],
+  "Reverse Flyes": ["dumbbell-laying-reverse-fly"],
+  "Lying Rear Delt Raise": ["dumbbell-laying-reverse-fly"],
+  "Seated Bent-Over Rear Delt Raise": ["dumbbell-seated-rear-delt-fly"],
+  "Standing Dumbbell Upright Row": ["dumbbell-upright-row"],
+  "Dumbbell One-Arm Upright Row": ["dumbbell-single-arm-upright-row"],
+  "Cuban Press": ["cuban-press", "The 3D body uses a barbell. Yours: a dumbbell in each hand."],
+  "Dumbbell Shrug": ["dumbbell-shrug"],
+  "Dumbbell Side Bend": ["dumbbell-side-bend"],
+  "Band Good Morning": ["band-good-morning"],
+  "Band Good Morning (Pull Through)": ["band-pull-through"],
+  "External Rotation with Band": ["band-external-rotation"],
+  "Internal Rotation with Band": ["band-internal-rotation-endurance-test"],
+  "Lateral Raise - With Bands": ["band-lateral-raise"],
+  "Shoulder Press - With Bands": ["band-overhead-press"],
+  "Squats - With Bands": ["band-squat"],
+  "Monster Walk": ["banded-monster-walk"],
+  "Hip Lift with Band": ["band-glute-bridge"],
+  "Butt Lift (Bridge)": ["glute-bridge"],
+  "Single Leg Glute Bridge": ["single-leg-glute-bridge"],
+  "Glute Kickback": ["quadruped-bent-knee-hip-extension"],
+  "Superman": ["supermans"],
+  "Hyperextensions With No Hyperextension Bench": ["supermans", "The 3D body lies on the floor with nobody holding its feet."],
+  "Plank": ["front-plank-on-elbows"],
+  "Side Bridge": ["elbow-side-plank"],
+  "Dead Bug": ["dead-bug"],
+  "Crunches": ["crunches"],
+  "Sit-Up": ["sit-up"],
+  "Reverse Crunch": ["reverse-crunch"],
+  "Air Bike": ["bicycle-crunches"],
+  "Russian Twist": ["bodyweight-russian-twist"],
+  "Flat Bench Lying Leg Raise": ["lying-straight-leg-raise", "The 3D body lies on the floor. Yours: on the bench."],
+  "Decline Crunch": ["decline-crunch"],
+  "Mountain Climbers": ["mountain-climber"],
+  "Knee Tuck Jump": ["tuck-jump"],
+  "Star Jump": ["jumping-jack", "A star jump is a higher, one-at-a-time jumping jack."],
+  "Pullups": ["pull-ups"],
+  "Chin-Up": ["chin-ups"],
+  "Hanging Leg Raise": ["hanging-leg-raise"],
+  "Dips - Triceps Version": ["parallel-bar-dips"],
+  "Cat Stretch": ["cat-camel"],
+  "World's Greatest Stretch": ["worlds-greatest-stretch"],
+  "Barbell Squat": ["barbell-squat"],
+  "Barbell Bench Press - Medium Grip": ["barbell-bench-press"],
+  "Barbell Incline Bench Press - Medium Grip": ["barbell-incline-bench-press"],
+  "Barbell Deadlift": ["barbell-deadlift"],
+  "Romanian Deadlift": ["barbell-romanian-deadlift"],
+  "Standard Push-Ups": ["push-up"],
+  "Military Push-Ups": ["push-up", "Yours: hands under your shoulders and elbows tight to your ribs."],
+  "Wide Fly Push-Ups": ["wide-push-up"],
+  "Decline Push-Ups": ["decline-push-up"],
+  "Diamond Push-Ups": ["diamond-push-ups"],
+  "Wide Front Pull-Ups": ["wide-grip-pull-up"],
+  "Reverse Grip Chin-Ups": ["chin-ups"],
+  "Chin-Ups": ["chin-ups"],
+  "Lawnmowers": ["dumbbell-row-unilateral"],
+  "Alternating Shoulder Presses": ["standing-alternating-dumbbell-overhead-press"],
+  "Two-Arm Triceps Kickback": ["dumbbell-tricep-kickback"],
+  "Full Supination Concentration Curls": ["dumbbell-concentration-curl"],
+  "One-Arm Concentration Curls": ["dumbbell-concentration-curl"],
+  "Chair Dips": ["bench-dips", "The 3D body uses a bench. Yours: a sturdy chair."],
+  "Upright Rows": ["dumbbell-upright-row"],
+  "Lying-Down Triceps Extensions": ["dumbbell-skullcrusher"],
+  "Lying Triceps Extensions": ["dumbbell-skullcrusher"],
+  "Overhead Triceps Extensions": ["dumbbell-seated-overhead-tricep-extension", "The 3D body is seated. You can stand."],
+  "Standing Bicep Curls": ["dumbbell-curl"],
+  "Pike Presses": ["pike-push-up"],
+  "Floor Flys": ["dumbbell-chest-fly", "The 3D body lies on a bench. Yours: on the floor."],
+  "Clap or Plyo Push-Ups": ["plyometric-push-up-test"],
+  "Wall Squats": ["wall-sit"],
+  "Step Back Lunge": ["dumbbell-reverse-lunge"],
+  "Alternating Side Lunge": ["bodyweight-alternating-lateral-lunge"],
+  "Dumbbell Romanian Deadlift": ["dumbbell-stiff-leg-deadlift"],
+  "Calf Raises": ["kettlebell-calf-raise", "The 3D body holds kettlebells. Yours: dumbbells, or no weight."],
+  "Seated Bent-Over Back Flys": ["dumbbell-seated-rear-delt-fly"],
+  "Back Flys": ["dumbbell-rear-delt-fly"],
+  "Supermans": ["supermans"],
+  "Seated Bicycles": ["bicycle-crunches", "The 3D body lies on its back. Yours: sitting up."],
+  "Mason Twist": ["bodyweight-russian-twist"],
+};
+const MOVE_KEYS = Object.fromEntries(Object.keys(MOVES_3D).map(n => [n.toLowerCase(), n]));
+const has3d = (name) => !!MOVE_KEYS[String(name || '').trim().toLowerCase()];
+let view3d = null, view3dN = 0; // the open 3D player, and a count so a slow download can't open an old one
+function stop3d() {
+  view3dN++;
+  if (!view3d) return;
+  const { player, canvas } = view3d; view3d = null;
+  player.dispose();
+  const gl = canvas.getContext('webgl2'), ext = gl && gl.getExtension('WEBGL_lose_context');
+  if (ext) ext.loseContext(); // iPhone only allows a few 3D pictures at once, so hand this one back
+}
+async function open3d(name, backId) {
+  const key = MOVE_KEYS[String(name).trim().toLowerCase()]; if (!key) return;
+  const [move, note] = MOVES_3D[key];
+  openSheet(`<div class="sheethead">${backId ? `<button class="ghost" data-act="libShow" data-id="${esc(backId)}">‹ Back</button>` : '<h2 style="margin:0">🧍 See it in 3D</h2>'}<button class="ghost" data-act="closeSheet">Close</button></div>
+    <h2>${esc(name)}</h2>
+    ${note ? `<div class="small" id="v3Note" style="color:var(--warn);margin-bottom:8px">${esc(note)}</div>` : ''}
+    <div id="v3Box"><canvas id="v3Canvas" aria-label="3D body doing ${esc(name)}"></canvas><div id="v3Msg">Loading the 3D view…</div></div>
+    <div id="v3Ctl"></div>`);
+  const n = view3dN, canvas = $('#v3Canvas');
+  let player = null;
+  try {
+    const [mod, info] = await Promise.all([import('./three-d/player.js'), fetch('three-d/moves.json').then(r => { if (!r.ok) throw new Error('moves'); return r.json(); })]);
+    if (n !== view3dN) return;
+    const m = info[move];
+    player = new mod.ExercisePlayer(canvas, { data: 'three-d' });
+    view3d = { player, canvas, mistakes: m.mistakes };
+    await player.load(move, 'male', m.muscles.map(x => x[1]));
+    if (n !== view3dN) return;
+    $('#v3Msg').remove();
+    $('#v3Ctl').innerHTML = `<div class="muted small" style="text-align:center;margin:6px 0 10px">Drag to turn the body. Pinch to zoom.</div>
+      <div class="grid2"><button class="big" data-act="v3Play">⏸ Pause</button><button class="big" data-act="v3Slow" aria-pressed="false">🐢 Slow it down</button></div>
+      <h3 style="margin:14px 0 6px">Good form or a common mistake?</h3>
+      <button class="big v3Form on" data-act="v3Form" data-i="-1" aria-pressed="true">✓ Good form</button>
+      ${m.mistakes.map((x, i) => `<button class="big v3Form bad" data-act="v3Form" data-i="${i}" aria-pressed="false">✕ ${esc(x.label)}</button>`).join('')}
+      <h3 style="margin:14px 0 6px">Muscles working</h3>
+      <div class="row wrap">${m.muscles.map(x => `<span class="tag">${esc(x[0])}</span>`).join('')}</div>
+      <div class="muted small" style="margin-top:6px">Redder on the body means it works harder. The movement is computer-made, so it can look a little stiff.</div>
+      <div class="muted small" style="margin-top:6px">3D moves: TalktoFit 3D Exercises by Mustafa Cihat Aykaş, and gym3d by devteamdrew. Both free to use (MIT). <a href="three-d/LICENSES.txt" target="_blank" rel="noopener" style="color:var(--blue)">Licenses</a></div>`;
+  } catch (e) {
+    if (n !== view3dN) return;
+    stop3d();
+    const box = $('#v3Box'); if (!box) return;
+    box.outerHTML = `<div class="card" id="v3Fail"><div style="margin-bottom:10px">Could not load the 3D view. Check your internet and try again.</div><button class="big" data-act="see3d" data-n="${esc(name)}" data-back="${esc(backId || '')}">Try again</button></div>`;
+  }
 }
 function showExercise(id) {
   const e = EX.find(x => x.id === id); if (!e) return;
@@ -3290,6 +3524,7 @@ function showExercise(id) {
     <div class="grid2">${Array.from({ length: Math.min(e.im, 2) }, (_, i) => `<img src="${EX_BASE + e.id}/${i}.jpg" alt="${i ? 'End' : 'Start'} position" style="width:100%;border-radius:10px;background:#fff">`).join('')}</div>
     <div class="row wrap" style="margin:10px 0">${e.p.map(m => `<span class="tag" style="background:var(--accent2);color:#fff">${cap(m)}</span>`).join('')}${e.s.map(m => `<span class="tag">${cap(m)}</span>`).join('')}<span class="tag">🛠 ${cap(e.eq)}</span><span class="tag">${cap(e.lv)}</span></div>
     <div class="muted small">Green = main muscles. Gray = helper muscles.</div>
+    ${has3d(e.n) ? `<button class="big" style="margin-top:12px" data-act="see3d" data-n="${esc(e.n)}" data-back="${esc(e.id)}">🧍 See it in 3D</button>` : ''}
     <h3 style="margin-top:12px">How to do it</h3><ol style="padding-left:20px;margin-top:6px">${e.i.map(t => `<li style="margin:6px 0">${esc(t)}</li>`).join('')}</ol>
     ${btns}`);
 }
@@ -3386,8 +3621,8 @@ document.addEventListener('visibilitychange', () => {
 /* =========================================================
    SHEET + RENDER + EVENTS
    ========================================================= */
-function openSheet(html) { stopScan(); $('#sheet').innerHTML = html; $('#sheetWrap').classList.add('open'); $('#sheet').scrollTop = 0; }
-function closeSheet() { stopScan(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; fixId = null; swapFrom = null; swapPick = null; }
+function openSheet(html) { stopScan(); stop3d(); $('#sheet').innerHTML = html; $('#sheetWrap').classList.add('open'); $('#sheet').scrollTop = 0; }
+function closeSheet() { stopScan(); stop3d(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; pendingMeal = null; addTarget = null; recipeDraft = null; fixId = null; swapFrom = null; swapPick = null; }
 $('#sheetWrap').addEventListener('click', (e) => { if (e.target.id === 'sheetWrap') closeSheet(); });
 
 /* Boxes with their own Save button (Body tab, More tab): keep what was typed but not saved yet
@@ -3525,6 +3760,16 @@ const actions = {
   // exercise library
   library: () => openLibrary({ mode: 'browse' }),
   libShow: (el) => showExercise(el.dataset.id),
+  see3d: (el) => open3d(el.dataset.n, el.dataset.back),
+  v3Play: (el) => { if (!view3d) return; const p = view3d.player; if (p.playing) p.pause(); else p.play(); el.textContent = p.playing ? '⏸ Pause' : '▶️ Play'; },
+  v3Slow: (el) => { if (!view3d) return; const slow = view3d.player.speed === 1; view3d.player.speed = slow ? 0.4 : 1; el.classList.toggle('on', slow); el.setAttribute('aria-pressed', slow); },
+  v3Form: (el) => {
+    if (!view3d) return;
+    const x = view3d.mistakes[+el.dataset.i];
+    view3d.player.compare(x || null, !!x);
+    $$('.v3Form').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); });
+    $('#v3Box').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  },
   libBack: () => lib.mode === 'view' ? closeSheet() : renderLibShell(), // opened from a workout's ⓘ: go back to the workout
   libMore: () => { lib.shown += 40; listLib(); },
   libAddWorkout: (el) => {
@@ -4032,7 +4277,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { checkInDue, reviewPlan, morePlan, buildPlan, planTimeline, planRun, planRoles, goalSteps, predictRaces, vo2RaceSec, get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { MOVES_3D, has3d, get view3d() { return view3d; }, checkInDue, reviewPlan, morePlan, buildPlan, planTimeline, planRun, planRoles, goalSteps, predictRaces, vo2RaceSec, get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>
