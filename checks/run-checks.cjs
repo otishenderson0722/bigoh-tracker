@@ -1183,6 +1183,97 @@ const PRODUCT = { status: 1, product: { code: '3017620422003', product_name: 'Nu
   check('3D: opens from the how-to page, and Back returns there', await page.isVisible('#sheet >> text=How to do it') && await page.evaluate(() => window.__bigoh.view3d === null));
   await page.click('#sheet [data-act=closeSheet]');
 
+  // Warm-ups and stretches
+  const gd = await page.evaluate(() => { const B = window.__bigoh, W = (names) => ({ exercises: names.map(name => ({ name })) });
+    const all = B.LIFT_SPLIT.concat(B.WORKOUT_TEMPLATES).map(d => W(d.exercises));
+    return { legs: B.guideMoves('warm', W(B.LIFT_SPLIT[1].exercises)), legsS: B.guideMoves('stretch', W(B.LIFT_SPLIT[1].exercises)), chest: B.guideMoves('warm', W(B.LIFT_SPLIT[0].exercises)),
+      blank: B.guideMoves('warm', W([])).length, sizes: all.map(w => [B.guideMoves('warm', w).length, B.guideMoves('stretch', w).length]), groups: all.map(w => B.workoutGroups(w)[0]),
+      secs: all.flatMap(w => ['warm', 'stretch'].map(t => B.guideSteps(t, w).reduce((a, s) => a + s.sec, 0))) }; });
+  check('Warm-up: leg day gets leg moves plus an arm move', gd.legs.join() === 'march,bridge,clam,side,chair,swings', gd.legs);
+  check('Stretches: leg day gets thigh, hip, calf and forearm', gd.legsS.join() === 'ham,hip,fig4,calf,fore', gd.legsS);
+  check('Warm-up: chest day gets chest and shoulder moves, not leg moves', gd.chest.includes('wall') && gd.chest.includes('circles') && !gd.chest.includes('clam'), gd.chest);
+  check('Every built-in workout gets a warm-up and stretches of 2 to 6 minutes', gd.blank === 6 && gd.sizes.every(([a, b]) => a >= 5 && a <= 6 && b >= 3 && b <= 5) && gd.secs.every(s => s >= 120 && s <= 360) && gd.groups.every(Boolean), gd);
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.slot = 1; B.UI.guideOpen = {}; B.S.workouts[B.UI.date] = { day: null, name: 'Legs test', exercises: B.LIFT_SPLIT[1].exercises.map(name => ({ name, sets: [{ w: '', r: '' }, { w: '', r: '' }] })) }; B.UI.tab = 'workout'; B.render(); });
+  const wkNow = (x) => page.evaluate((x) => { const B = window.__bigoh; return B.S.workouts[B.UI.date][x]; }, x);
+  check('Warm-up card sits above the first exercise, stretches after the last', await page.evaluate(() => { const y = (s) => document.querySelector(s).getBoundingClientRect().top; return y('#warmCard') < y('#exCard0') && y('#stretchCard') > y('#exCard6') && y('#stretchCard') < y('#howCard'); }));
+  await page.click('#warmCard [data-act=guideTick][data-id=march]');
+  check('Tapping a warm-up move ticks it off and saves it', (await wkNow('warm')).done.march === 1 && (await page.getAttribute('#warmCard [data-id=march]', 'aria-checked')) === 'true');
+  await page.click('#warmCard [data-act=guideTick][data-id=march]');
+  check('Tapping it again takes the tick off', !(await wkNow('warm')).done.march);
+  await page.click('#warmCard [data-act=guideHow][data-id=clam]');
+  check('"How?" explains the move', /Lie on your side/.test(await page.textContent('#sheet')));
+  await page.click('#sheet [data-act=closeSheet]');
+  const hiitBefore = await page.evaluate(() => JSON.stringify(window.__bigoh.S.hiit));
+  await page.click('#warmCard [data-act=guideStart]');
+  check('Warm-up timer opens on the first move and says how to do it', (await page.textContent('#hxMove')) === 'March in place' && /Lift your knees/.test(await page.textContent('#hxHow')));
+  for (let i = 0; i < 3; i++) await page.click('[data-act=hiitSkip][data-d="1"]');
+  check('Timer: a two-sided move shows which side, and that the other side is next', /Left side/.test(await page.textContent('#hiit')) && /Next: Right side/.test(await page.textContent('#hxNext')), await page.textContent('#hiit'));
+  await page.click('[data-act=hiitStop]');
+  await page.click('[data-act=hiitClose]').catch(() => {});
+  check('Stopping early ticks only the moves that were finished', JSON.stringify(Object.keys((await wkNow('warm')).done).sort()) === '["bridge","march"]', await wkNow('warm'));
+  await page.click('#warmCard [data-act=guideStart]');
+  for (let i = 0; i < 12 && !(await page.isVisible('[data-act=hiitClose]')); i++) await page.click('[data-act=hiitSkip][data-d="1"]');
+  await page.click('[data-act=hiitClose]');
+  check('Finishing the timer marks the warm-up done and folds the card', /Warm-up done/.test(await page.textContent('#warmCard')) && !(await page.isVisible('#warmCard [data-act=guideStart]')));
+  check('Warm-ups are not counted as interval sessions', (await page.evaluate(() => JSON.stringify(window.__bigoh.S.hiit))) === hiitBefore);
+  await page.click('#stretchCard [data-act=guideStart]');
+  await page.click('[data-act=hiitSkip][data-d="1"]');
+  const fits = [];
+  const vp = page.viewportSize();
+  for (const [width, height] of [[320, 568], [375, 667], [390, 664]]) { await page.setViewportSize({ width, height }); fits.push(await page.evaluate(() => { const b = document.querySelector('[data-act=hiitStop]').getBoundingClientRect(), m = document.querySelector('.hx-mid'); return b.bottom <= innerHeight && m.scrollHeight <= m.clientHeight + 1; })); }
+  await page.setViewportSize(vp);
+  check('Stretch timer: instructions, clock and Stop button all fit on small iPhones too', fits.every(Boolean), fits);
+  check('Stretch timer gives you time to get into place first', /GET INTO PLACE/.test(await page.textContent('#hiit')));
+  await page.click('[data-act=hiitSkip][data-d="1"]');
+  await page.click('[data-act=hiitSkip][data-d="1"]'); await page.click('[data-act=hiitSkip][data-d="1"]');
+  await page.click('[data-act=hiitSkip][data-d="-1"]');
+  check('Stretch timer: Back goes to the stretch before', /Left side/.test(await page.textContent('#hiit')) && /Back of thigh/.test(await page.textContent('#hxMove')), await page.textContent('#hiit'));
+  await page.click('[data-act=hiitStop]'); await page.click('[data-act=hiitClose]').catch(() => {});
+  await page.click('#stretchCard [data-act=guideSkip]');
+  check('Skip today folds the stretches, and Show brings them back', /skipped/.test(await page.textContent('#stretchCard')));
+  await page.click('#stretchCard [data-act=guideShow]');
+  check('Stretches can be shown again after skipping', await page.isVisible('#stretchCard [data-act=guideStart]'));
+  await page.evaluate(() => { const B = window.__bigoh; B.UI.date = '2026-12-01'; B.S.workouts['2026-12-01'] = { day: null, name: 'Old', exercises: [{ name: 'Hammer Curls', sets: [{ w: 20, r: 10 }] }] }; B.render(); });
+  check('Old workouts are not given a warm-up card', !(await page.$('#warmCard')) && !(await page.$('#stretchCard')));
+
+  // Meal ideas
+  await page.evaluate(() => { const B = window.__bigoh, d = new Date(); B.UI.date = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); delete B.S.workouts['2026-12-01'];
+    B.S.foods[B.UI.date] = [{ id: 'mi1', name: 'Earlier food', meal: 'Breakfast', bases: [{ label: 'serving', per: { cal: 1200, protein: 100, carbs: 100, fat: 40, fiber: 10, sugar: 10, sodium: 900 } }], baseIdx: 0, amount: 1 }];
+    Object.assign(B.S.settings.goals, { cal: 2500, protein: 210, carbs: 230, fat: 80, fiber: 35, sugar: 50, sodium: 2300 }); B.S.mealPicks = []; B.S.mealOwn = []; B.UI.tab = 'food'; B.render(); });
+  await page.click('[data-act=mealOpen]');
+  check('Meal ideas: the button waits until you tap 2 foods', await page.isDisabled('[data-act=mealShow]'));
+  for (const id of ['chicken', 'eggs', 'brown', 'beans', 'broccoli']) await page.click(`[data-act=mealPick][data-id=${id}]`);
+  await page.click('[data-act=mealShow]');
+  await page.waitForSelector('.mealCard');
+  await page.click('[data-act=mealFor][data-meal=Dinner]');
+  await page.waitForFunction(() => document.querySelector('[data-act=mealAdd]') && /Dinner/.test(document.querySelector('[data-act=mealAdd]').textContent));
+  const mi = await page.evaluate(() => { const B = window.__bigoh, M = B.UI.mi; return { left: M.res.T.left.cal, cals: M.res.meals.map(m => B.mealTotals(m.items).cal), ids: [...new Set(M.res.meals.flatMap(m => m.items.map(i => i.f.id)))].sort(), names: M.res.meals.map(m => m.name) }; });
+  check('Meal ideas: 3 meals at a time, all within the calories left', (await page.$$('.mealCard')).length === 3 && mi.left === 1300 && mi.cals.every(c => c > 0 && c <= 1300), mi);
+  check('Meal ideas: only uses the foods you tapped', mi.ids.join() === 'beans,broccoli,brown,chicken,eggs', mi.ids);
+  check('Meal ideas: every built-in food has nutrition numbers', await page.evaluate(() => window.__bigoh.MEAL_FOODS.every(f => window.__bigoh.staplePer(f[4]))));
+  const cardCal = () => page.$eval('.mealCard', c => +c.querySelector('b').textContent);
+  await page.click('[data-act=mealEdit] >> nth=0');
+  const c0 = await cardCal();
+  await page.click('[data-act=mealStep][data-d="1"] >> nth=0');
+  const c1 = await cardCal();
+  check('Change amounts: adding 1 oz of chicken raises the calories by about 47', Math.abs(c1 - c0 - 47) <= 1, [c0, c1]);
+  const first = await page.evaluate(() => { const B = window.__bigoh, m = B.UI.mi.res.meals[0]; return { n: m.items.length, t: B.mealTotals(m.items) }; });
+  await page.click('[data-act=mealAdd] >> nth=0');
+  const got = await page.evaluate(() => { const B = window.__bigoh, l = B.S.foods[B.UI.date].filter(e => e.meal === 'Dinner'); const t = B.dayTotals(B.UI.date); return { n: l.length, cal: t.cal - 1200, sodium: t.sodium - 900 }; });
+  check('Add to Dinner logs each food with the same numbers shown', got.n === first.n && Math.abs(got.cal - first.t.cal) < 2 && Math.abs(got.sodium - first.t.sodium) < 2, { first, got });
+  await page.click('[data-act=mealOpen]');
+  check('Meal ideas: remembers the foods you tapped', (await page.getAttribute('[data-act=mealPick][data-id=chicken]', 'aria-pressed')) === 'true');
+  await page.evaluate(() => { const B = window.__bigoh; B.S.favorites.push({ name: 'My turkey chili', brand: '', bases: [{ label: 'bowl', per: { cal: 380, protein: 32, carbs: 34, fat: 12, fiber: 9, sugar: 6, sodium: 700 } }], baseIdx: 0, amount: 1 }); });
+  await page.click('[data-act=mealOwnList]');
+  await page.click('#sheet [data-act=mealOwnTick]:has-text("My turkey chili")');
+  await page.click('#sheet .primary[data-act=mealOpen]');
+  await page.evaluate(() => { const B = window.__bigoh; B.S.mealPicks = ['broccoli']; });
+  await page.click('[data-act=mealShow]'); await page.waitForSelector('.mealCard');
+  check('Meal ideas: your own foods can be used too', /My turkey chili with broccoli/.test(await page.textContent('#sheet')), await page.textContent('#sheet'));
+  await page.click('#sheet [data-act=mealOpen]'); await page.click('#sheet [data-act=closeSheet]');
+  await page.evaluate(() => { const B = window.__bigoh; B.S.foods[B.UI.date][0].amount = 2; B.UI.mi = null; B.render(); });
+  check('Meal ideas: hidden once the day’s calories are used up', !(await page.$('[data-act=mealOpen]')));
+
   check('No script errors', errors.length === 0, errors);
   await browser.close();
   const fails = results.filter(r => !r.ok).length;
