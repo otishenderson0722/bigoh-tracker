@@ -1,7 +1,7 @@
 // Offline support. App files: try the network first (so updates show up),
 // fall back to the saved copy when there is no signal.
 // Food lookups (Open Food Facts) are never cached here.
-const CACHE = 'bigoh-v40';
+const CACHE = 'bigoh-v41';
 const IMG_CACHE = 'bigoh-exercise-images';
 // 3D exercise files are big and only downloaded when opened. Raise this number if files in three-d/ change.
 const MOVES_CACHE = 'bigoh-3d-1';

@@ -118,6 +118,12 @@
   .hx-move { font-size: clamp(30px, 9vw, 52px); font-weight: 800; line-height: 1.1; margin: 10px 0; }
   .hx-time { font-size: clamp(110px, 42vw, 220px); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .hx-next { font-size: 20px; margin-top: 10px; }
+  /* warm-up and stretches also show how to do the move, so everything else is a bit smaller */
+  #hiit.guide .hx-mid { min-height: 0; overflow-y: auto; justify-content: safe center; }
+  #hiit.guide .hx-kind { font-size: 22px; }
+  #hiit.guide .hx-move { font-size: clamp(24px, 7vw, 40px); margin: 6px 0; }
+  #hiit.guide .hx-time { font-size: clamp(72px, min(34vw, 19vh), 170px); }
+  #hiit.guide .hx-next { font-size: 17px; margin-top: 4px; }
   .hx-btns { display: flex; gap: 10px; }
   .hx-btns button { flex: 1; font-size: 22px; }
   .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
@@ -190,6 +196,8 @@ function defaultState() {
       waterGoal: 120, lossRate: 1.5, preferGrams: true,
     },
     meals: [],       // saved meals: [{id, name, items:[food]}]
+    mealPicks: [],   // foods you tapped for Meal ideas: [MEAL_FOODS id]
+    mealOwn: [],     // your own foods for Meal ideas: [food]
     recipes: [],     // [{id, name, servings, items:[food]}]
     water: {},       // 'YYYY-MM-DD' -> oz
     measure: {},     // 'YYYY-MM-DD' -> { waist, chest, arms, hips, thighs, neck }
@@ -312,7 +320,7 @@ function migrate(s) {
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.goals = Object.assign(defaultState().settings.goals, s.settings.goals || {});
   for (const k of ['foods', 'workouts', 'body', 'water', 'measure', 'suppLog', 'quick', 'runs', 'hiit']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
-  for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps', 'places']) if (!Array.isArray(s[k])) s[k] = [];
+  for (const k of ['favorites', 'recents', 'meals', 'recipes', 'supps', 'places', 'mealPicks', 'mealOwn']) if (!Array.isArray(s[k])) s[k] = [];
   if (!Array.isArray(s.split) || !s.split.length) s.split = JSON.parse(JSON.stringify(DEFAULT_SPLIT));
   if ((s.tplV || 0) < 2) { // add the worksheet workouts (v2 = exactly as on the sheet); keeps your own
     for (const t of WORKOUT_TEMPLATES) {
@@ -491,6 +499,7 @@ function renderFood() {
     <div class="grid3">${NUTS.slice(1).map(n => `<div class="nut" data-act="nutBreak" data-k="${n.k}" style="cursor:pointer"><div class="muted">${n.label}${nutFlag(n, tot[n.k], k)}</div><b>${fmt(tot[n.k], n.k)}</b><span class="muted">/${fmt(num(g[n.k]), n.k)}${n.unit}</span>${goalBar(n, tot[n.k])}</div>`).join('')}</div>
     ${list.length ? `<div class="spacer"></div><button data-act="nutBreak" data-k="">📊 What’s high or low ${k === todayKey() ? 'today' : 'this day'}? (tap any number too)</button>` : ''}
     ${k === todayKey() && left > 120 ? '<div class="spacer"></div><button class="primary" data-act="suggest" style="width:100%">🍽️ What should I eat? (fills what’s left)</button>' : ''}
+    ${k === todayKey() && left > 120 ? '<div class="spacer"></div><button data-act="mealOpen" style="width:100%">🍳 Meal ideas from foods I like</button>' : ''}
   </div>
   <div class="grid2" style="margin-bottom:12px">
     <button class="primary big" data-act="addFood">＋ Add food</button>
@@ -1205,9 +1214,9 @@ function hiitSteps(r, v) {
   HIIT_A.cool.forEach((name, i) => out.push({ name, sec: 15, kind: 'cool', tag: `Cool-down ${i + 1} of 4` }));
   return out;
 }
-const HIIT_KIND = { warm: ['WARM-UP', '#f0b429'], sprint: ['SPRINT', '#ef5d5d'], rec: ['RECOVERY', '#5aa9ff'], cool: ['COOL-DOWN', '#2fbf7f'], work: ['GO', '#ef8a3c'], ready: ['GET READY', '#9aa3b2'] };
+const HIIT_KIND = { warm: ['WARM-UP', '#f0b429'], sprint: ['SPRINT', '#ef5d5d'], rec: ['RECOVERY', '#5aa9ff'], cool: ['COOL-DOWN', '#2fbf7f'], work: ['GO', '#ef8a3c'], ready: ['GET READY', '#9aa3b2'], stretch: ['STRETCH', '#2fbf7f'], set: ['GET INTO PLACE', '#9aa3b2'] };
 const hiitTotal = (steps) => steps.reduce((a, s) => a + s.sec, 0);
-const hiitLabel = (x) => x.r === 'B' ? 'Routine B' : 'Routine A (' + (x.v || 'A1') + ')';
+const hiitLabel = (x) => x.guide ? GUIDE[x.guide].label : x.r === 'B' ? 'Routine B' : 'Routine A (' + (x.v || 'A1') + ')';
 function hiitDone(k) { return (S.hiit[k] || []); }
 
 // Sheet: look at the moves, pick A1/A2/A3, then start
@@ -1264,11 +1273,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && T 
 // ---- the running timer. Time comes from the clock, so it stays right even if the phone is slow.
 let T = null, hiitTick = null;
 const GET_READY = 5;
-function hiitStart(r, v) {
+function hiitStart(r, v, guide) { // guide = 'warm' or 'stretch' for the lifting warm-up and stretches
   hiitAudio();
-  const steps = [{ name: 'Get ready', sec: GET_READY, kind: 'ready', tag: 'Starting soon' }].concat(hiitSteps(r, v));
-  T = { r, v, steps, i: 0, stepEnd: Date.now() + GET_READY * 1000, paused: false, left: 0, last: -1, done: 0, date: UI.date, finished: false };
-  closeSheet(); $('#hiit').classList.add('open'); document.body.classList.add('noscroll');
+  const key = curWK();
+  const steps = [{ name: 'Get ready', sec: GET_READY, kind: 'ready', tag: 'Starting soon' }].concat(guide ? guideSteps(guide, S.workouts[key]) : hiitSteps(r, v));
+  T = { r, v, guide, key, steps, i: 0, stepEnd: Date.now() + GET_READY * 1000, paused: false, left: 0, last: -1, done: 0, date: UI.date, finished: false };
+  closeSheet(); $('#hiit').classList.add('open'); $('#hiit').classList.toggle('guide', !!guide); document.body.classList.add('noscroll');
   hiitWake(true);
   clearInterval(hiitTick); hiitTick = setInterval(hiitUpdate, 200);
   hiitDraw(); beep(660, 120);
@@ -1294,7 +1304,8 @@ function hiitUpdate() {
 }
 function hiitDraw() {
   if (!T) return;
-  const s = T.steps[T.i], nx = T.steps[T.i + 1];
+  const s = T.steps[T.i], setup = s.kind === 'ready' || s.kind === 'set';
+  let nx = T.steps[T.i + 1]; if (nx && nx.kind === 'set') nx = T.steps[T.i + 2];
   const left = T.paused ? Math.ceil(T.left / 1000) : Math.max(0, Math.ceil((T.stepEnd - Date.now()) / 1000));
   const total = hiitTotal(T.steps.slice(1));
   const elapsed = T.steps.slice(1, T.i).reduce((a, x) => a + x.sec, 0) + (s.kind === 'ready' ? 0 : s.sec - left);
@@ -1303,7 +1314,7 @@ function hiitDraw() {
     $('#hiit').style.background = '#123524';
     $('#hiit').innerHTML = `<div class="hx-top">${esc(hiitLabel(T))}</div>
       <div class="hx-mid"><div class="hx-kind" style="color:#2fbf7f">DONE!</div><div class="hx-move">Great work 💪</div>
-      <div class="hx-next">${fmtDur(T.done)} ${T.full ? 'complete. Saved to your calendar.' : 'done. Saved to your calendar as part of a session.'}</div></div>
+      <div class="hx-next">${fmtDur(T.done)} ${T.guide ? (T.full ? 'complete. Ticked off in your workout.' : 'done. The moves you finished are ticked off.') : T.full ? 'complete. Saved to your calendar.' : 'done. Saved to your calendar as part of a session.'}</div></div>
       <div class="hx-btns"><button class="primary big" data-act="hiitClose">Close</button></div>`;
     return;
   }
@@ -1314,8 +1325,9 @@ function hiitDraw() {
       <div class="hx-kind" style="color:${col}">${lab}</div>
       <div class="hx-tag">${esc(s.tag)}</div>
       <div class="hx-move" id="hxMove">${esc(s.kind === 'ready' ? (nx ? nx.name : '') : s.name)}</div>
+      ${s.how || (s.kind === 'ready' && nx && nx.how) ? `<div class="muted" id="hxHow" style="max-width:420px">${esc(s.how || nx.how)}</div>` : ''}
       <div class="hx-time" id="hxTime" style="color:${col}">${left}</div>
-      <div class="hx-next" id="hxNext">${s.kind === 'ready' ? 'First move' : nx ? 'Next: <b>' + esc(nx.name) + '</b> <span class="muted">(' + HIIT_KIND[nx.kind][0].toLowerCase() + ', ' + nx.sec + 's)</span>' : 'Last one! 🏁'}</div>
+      <div class="hx-next" id="hxNext">${setup ? (s.kind === 'ready' ? 'First move' : 'Starting soon') : nx ? 'Next: <b>' + esc(nx.id && nx.id === s.id ? nx.side : nx.name) + '</b>' + ' <span class="muted">(' + HIIT_KIND[nx.kind][0].toLowerCase() + ', ' + nx.sec + 's)</span>' : 'Last one! 🏁'}</div>
       ${T.paused ? '<div class="hx-tag" style="color:var(--warn);margin-top:8px">PAUSED</div>' : ''}
     </div>
     <div class="hx-btns">
@@ -1328,7 +1340,10 @@ function hiitDraw() {
 function hiitFinish(full) {
   clearInterval(hiitTick); hiitTick = null;
   T.finished = true; T.full = full;
-  if (T.done >= 30) {
+  if (T.guide) {
+    const ids = [...new Set(T.steps.map(x => x.id).filter(Boolean))].filter(id => full || !T.steps.slice(T.i).some(x => x.id === id));
+    if (ids.length) { guideMark(T.guide, T.key, ids); save(); }
+  } else if (T.done >= 30) {
     const k = T.date; (S.hiit[k] = S.hiit[k] || []).push({ id: uid(), r: T.r, v: T.v || '', sec: T.done, full });
     save();
   }
@@ -2128,6 +2143,7 @@ function renderWorkout() {
     <div class="muted small" id="wStats">${sets} sets · ${r0(vol).toLocaleString()} ${S.settings.units} total volume</div>
     ${!two && !S.workouts[k + '~2'] ? `<button class="big" id="addSecond" style="margin-top:10px" data-act="slot" data-n="2">➕ Add a 2nd workout ${k === todayKey() ? 'today' : 'this day'}<br><span class="small">For an afternoon session. This one stays saved.</span></button>` : ''}</div>`;
   if (w.score) h += scoreCard(evalWorkout(wk));
+  if (k === todayKey() && !w.score) h += guideCard('warm', w);
   const rd = readiness(k);
   w.exercises.forEach((ex, ei) => {
     const occ = occOf(w.exercises, ei);
@@ -2151,6 +2167,7 @@ function renderWorkout() {
       <button class="ghost" style="margin-top:6px" data-act="addSet" data-ei="${ei}">＋ Add set</button></div>`;
   });
   h += `<button class="big" data-act="addExercise">＋ Add exercise</button><div class="spacer"></div>
+    ${k === todayKey() ? guideCard('stretch', w) : ''}
     <div class="card" id="howCard"><h2>🏁 How did it go?</h2>
       <div class="muted small">All optional. Heart rate and calories are on your Garmin watch or in Garmin Connect after you save the activity.</div>
       <div class="grid2">
@@ -2164,6 +2181,108 @@ function renderWorkout() {
     <label>Notes</label><textarea id="wNotes" style="min-height:70px" placeholder="How did it feel? Cardio? Anything to remember.">${esc(w.notes || '')}</textarea>
     <div class="spacer"></div><button class="danger big" data-act="deleteWorkout">Delete this workout</button>`;
   return h;
+}
+
+/* =========================================================
+   WARM-UP AND STRETCHES for a lifting workout, matched to the muscles in it.
+   Ticks are saved on the workout: w.warm / w.stretch = { done: { moveId: 1 }, skip }.
+   ========================================================= */
+// n = name, amt = what to do, sec = timer seconds (per side when `sides` is set)
+const WARM_MOVES = {
+  march: { n: 'March in place', amt: '1 minute, easy', sec: 60, how: 'Lift your knees as high as feels comfortable and swing your arms. You should feel a little warmer by the end.' },
+  hips: { n: 'Standing hip circles', amt: '5 slow circles each way', sec: 30, how: 'Hands on your hips, feet shoulder width. Make slow, smooth circles with your hips, then go the other way.' },
+  bridge: { n: 'Glute bridges', amt: '10 slow ones', sec: 40, how: 'Lie on your back, knees bent, feet flat. Squeeze your backside and lift your hips until your body is straight from shoulders to knees. Lower slowly.' },
+  clam: { n: 'Clamshells', amt: '10 each side', sec: 30, sides: true, how: 'Lie on your side with your knees bent and feet together. Keep your feet touching and lift the top knee, then lower it slowly. Don’t let your hips roll back.' },
+  side: { n: 'Side steps with a band', amt: '10 steps each way', sec: 40, how: 'Put a light band just above your knees. Bend your knees a little and take slow steps to the side, then come back. No band? Do it without one.' },
+  chair: { n: 'Sit to a chair and stand', amt: '8, only as low as feels good', sec: 40, how: 'Stand in front of a chair. Push your hips back, touch the seat lightly and stand up. Use a higher seat if low feels uncomfortable.' },
+  swings: { n: 'Easy arm swings', amt: '30 seconds', sec: 30, how: 'Swing both arms gently across your chest, then open them wide. Keep it loose.' },
+  circles: { n: 'Arm circles', amt: '10 forward, 10 back', sec: 30, how: 'Arms out to the sides. Start with small circles and slowly make them bigger, then go the other way.' },
+  blades: { n: 'Shoulder blade squeezes', amt: '10 slow ones', sec: 30, how: 'Stand tall with your arms relaxed. Pull your shoulder blades back and together, hold for 2 seconds and let go. Keep your shoulders away from your ears.' },
+  wall: { n: 'Wall push-ups', amt: '10 slow ones', sec: 40, how: 'Hands on the wall at chest height, feet a step back. Bend your elbows to bring your chest to the wall, then push away.' },
+  slides: { n: 'Arms up the wall', amt: '8 slow ones', sec: 40, how: 'Stand facing a wall with your forearms on it. Slide your arms up as far as feels comfortable, then back down.' },
+  hinge: { n: 'Hip hinges, no weight', amt: '10 slow ones', sec: 40, how: 'Hands on your thighs, knees a little bent. Push your hips straight back with a flat back until you feel the back of your thighs, then stand up.' },
+  turns: { n: 'Standing torso turns', amt: '10 each way, easy', sec: 30, how: 'Feet shoulder width, arms crossed on your chest. Turn your upper body slowly from side to side.' },
+  wrists: { n: 'Wrist circles', amt: '10 each way', sec: 20, how: 'Hold your arms out with loose hands. Make slow circles with your wrists, then go the other way.' },
+  bug: { n: 'Dead bugs', amt: '6 each side', sec: 40, how: 'Lie on your back with arms up and knees bent over your hips. Slowly lower one arm and the opposite foot, come back, and switch. Keep your lower back on the floor.' },
+};
+const STRETCH_MOVES = {
+  ham: { n: 'Back of thigh, heel on a low step', amt: '30 seconds each side', sec: 30, sides: true, how: 'Put one heel on a low step with that leg almost straight. Keep your back flat and lean forward from your hips until you feel a light pull.' },
+  hip: { n: 'Front of hip, standing', amt: '30 seconds each side', sec: 30, sides: true, how: 'Take a short step back with one foot. Hold a wall, tuck your hips under and squeeze that side of your backside until you feel the front of your hip.' },
+  fig4: { n: 'Hip, seated figure four', amt: '30 seconds each side', sec: 30, sides: true, how: 'Sit on a chair and rest one ankle on the other thigh. Sit tall and lean forward a little. Don’t push the knee down.' },
+  calf: { n: 'Calf, hands on the wall', amt: '30 seconds each side, gentle', sec: 30, sides: true, how: 'Hands on the wall, one foot back with the heel down and the leg straight. Lean in until you feel a light pull. Ease off if it feels sharp.' },
+  door: { n: 'Chest, arm on a doorway', amt: '30 seconds each side', sec: 30, sides: true, how: 'Rest your forearm on a door frame with your elbow just below your shoulder. Turn your body gently away until your chest stretches.' },
+  cross: { n: 'Shoulder, arm across your chest', amt: '30 seconds each side', sec: 30, sides: true, how: 'Bring one arm across your chest and hold it above the elbow with your other hand. Keep that shoulder down.' },
+  counter: { n: 'Back, hands on a counter', amt: '30 seconds', sec: 30, how: 'Hands on a counter, step back and push your hips behind you until your arms and back are long. Keep your knees a little bent.' },
+  hug: { n: 'Upper back, big hug', amt: '30 seconds', sec: 30, how: 'Wrap your arms around yourself, hands on your shoulder blades. Round your upper back a little and breathe slowly.' },
+  bicep: { n: 'Front of arm, palm on the wall', amt: '20 seconds each side', sec: 20, sides: true, how: 'Place your palm on a wall behind you, a bit below shoulder height, arm almost straight. Turn slowly away until you feel a light pull.' },
+  fore: { n: 'Forearm, palm up then palm down', amt: '15 seconds each way, each arm', sec: 30, sides: true, how: 'Hold one arm out, palm up, and gently pull the fingers back. Halfway through, turn your palm down and press the back of your hand toward you.' },
+  long: { n: 'Full-body reach, lying down', amt: '30 seconds', sec: 30, how: 'Lie on your back, arms overhead and legs long. Reach gently both ways and breathe slowly.' },
+  knees: { n: 'Lower back, knees to one side', amt: '30 seconds each side', sec: 30, sides: true, how: 'Lie on your back with your knees bent. Let both knees drop slowly to one side and keep your shoulders on the floor.' },
+};
+const GUIDE_FOR = {
+  warm: { Legs: ['bridge', 'clam', 'side', 'chair'], Chest: ['circles', 'wall', 'blades', 'swings'], Shoulders: ['circles', 'slides', 'blades', 'wall'], Back: ['blades', 'hinge', 'turns', 'swings'], Arms: ['swings', 'wrists', 'blades'], Abs: ['turns', 'bug', 'hinge', 'bridge'] },
+  stretch: { Legs: ['ham', 'hip', 'fig4', 'calf'], Chest: ['door', 'cross', 'hug'], Shoulders: ['cross', 'door', 'hug'], Back: ['counter', 'hug', 'fore', 'cross'], Arms: ['fore', 'bicep', 'cross'], Abs: ['long', 'knees', 'counter'] },
+};
+const GUIDE = { warm: { title: '🔥 Warm up first', done: '✅ Warm-up done', label: 'Warm-up', moves: WARM_MOVES }, stretch: { title: '🧘 Stretch it out', done: '✅ Stretches done', label: 'Stretches', moves: STRETCH_MOVES } };
+
+// Which muscle groups an exercise works, from its name
+function exGroups(name) {
+  const n = String(name).toLowerCase(), out = [];
+  for (const g of Object.keys(MUSCLE_POOL)) if (MUSCLE_POOL[g].some(x => x.toLowerCase() === n)) return [g === 'Biceps' || g === 'Triceps' ? 'Arms' : g];
+  if (/hanging leg|leg raise|leg climb|leg sit-?up|crunch|sit-?up|plank|v-up|in & outs|bicycle|scissor|oblique|boat|banana|twist(?!.*tricep)|dreya|steam engine|\bab\b|abs\b|core/.test(n)) return ['Abs'];
+  if (/squat|lunge|\bleg\b|leg press|deadlift|step[- ]?up|calf|calves|skater|glute|hip thrust|bridge|groucho|salutation|hamstring|quad/.test(n)) return ['Legs'];
+  if (/push-?up|bench press|chest|crossover|floor fly|\bpress-?up|dumbbell fly|incline dumbbell press|incline.*press|decline.*press/.test(n)) out.push('Chest');
+  if (/\brows?\b|pull-?up|chin-?up|pulldown|lawnmower|heavy pants|superman|back fly|shrug|pullover/.test(n) && !/upright/.test(n)) out.push('Back');
+  if (/shoulder|military press|lateral raise|side lateral|upright row|scarecrow|y-press|pike|swimmer|reverse fly|rear delt|face pull|front raise|arnold|overhead press|pour fly|weighted circles/.test(n)) out.push('Shoulders');
+  if (/curl|tricep|kickback|skullcrusher|\bdips?\b|twenty-ones|locomotive|pushdown|throw the bomb|tri-rise/.test(n)) out.push('Arms');
+  return out;
+}
+function workoutGroups(w) { // most-trained first; leaves out a group that is only a small part of a long workout
+  const c = {}, ex = (w.exercises || []);
+  for (const e of ex) for (const g of exGroups(e.name)) c[g] = (c[g] || 0) + 1;
+  return Object.keys(c).filter(g => c[g] >= ex.length * 0.12).sort((a, b) => c[b] - c[a]);
+}
+function guideMoves(type, w) {
+  let gs = workoutGroups(w).slice(0, 3); if (!gs.length) gs = ['Legs', 'Chest', 'Back'];
+  const F = GUIDE_FOR[type], out = type === 'warm' ? ['march'].concat(gs.includes('Legs') ? [] : ['hips']) : [];
+  const max = type === 'warm' ? 6 : 5, main = max - out.length - (gs.length - 1);
+  const add = (id) => { if (id && out.length < max && !out.includes(id)) out.push(id); };
+  F[gs[0]].slice(0, main).forEach(add);
+  gs.slice(1).forEach(g => add(F[g].find(id => !out.includes(id))));
+  for (let i = 0; i < 4; i++) gs.forEach(g => { if (F[g][i]) add(F[g][i]); }); // fill what's left
+  return out;
+}
+const SETUP_SEC = 5; // time to get into each stretch
+function guideSteps(type, w) {
+  const ids = guideMoves(type, w), M = GUIDE[type].moves, kind = type === 'warm' ? 'warm' : 'stretch', out = [];
+  ids.forEach((id, i) => {
+    const m = M[id];
+    (m.sides ? ['Left side', 'Right side'] : ['']).forEach(sd => {
+      const st = { id, side: sd, name: m.n, how: m.how, tag: (sd ? sd + ' · ' : '') + (type === 'warm' ? m.amt : `Stretch ${i + 1} of ${ids.length}`) };
+      if (type === 'stretch') out.push(Object.assign({}, st, { sec: SETUP_SEC, kind: 'set' }));
+      out.push(Object.assign({}, st, { sec: m.sec, kind }));
+    });
+  });
+  return out;
+}
+const guideMin = (type, w) => Math.max(1, r0(hiitTotal(guideSteps(type, w)) / 60));
+function guideCard(type, w) {
+  const G = GUIDE[type], st = w[type] || {}, done = st.done || {}, ids = guideMoves(type, w);
+  const all = ids.every(id => done[id]), started = ids.some(id => done[id]);
+  const lifting = type === 'warm' && w.exercises.some(e => e.sets.some(s => num(s.r) > 0));
+  const open = (UI.guideOpen || {})[type];
+  if (!open && (all || st.skip || (lifting && !started))) // one short line once it's done, skipped, or the lifting has begun
+    return `<div class="card" id="${type}Card"><div class="row between"><h3>${all ? G.done : st.skip ? G.label + ' skipped' : G.label}</h3><button class="ghost" data-act="guideShow" data-g="${type}">Show</button></div></div>`;
+  return `<div class="card" id="${type}Card"><div class="row between"><h2 style="margin:0">${G.title}</h2><span class="tag">about ${guideMin(type, w)} min</span></div>
+    ${type === 'stretch' ? `<div class="muted small">For what you trained: ${esc((workoutGroups(w).slice(0, 3).join(', ') || 'whole body').toLowerCase())}. Hold each one still, no bouncing. It should pull a little, never hurt.</div>` : ''}
+    ${ids.map(id => `<div class="item" style="cursor:default"><div class="row grow" style="gap:10px;cursor:pointer" data-act="guideTick" data-g="${type}" data-id="${id}" role="checkbox" aria-checked="${!!done[id]}"><div style="font-size:24px;width:32px">${done[id] ? '✅' : '⬜'}</div><div class="grow"><div class="name">${esc(G.moves[id].n)}</div><div class="muted small">${esc(G.moves[id].amt)}</div></div></div><button class="ghost" data-act="guideHow" data-g="${type}" data-id="${id}">How?</button></div>`).join('')}
+    <button class="primary big" style="margin-top:10px" data-act="guideStart" data-g="${type}">▶️ Guide me with the timer</button>
+    ${type === 'warm' ? '<div class="muted small" style="margin-top:8px">Then do your first set with a light weight.</div>' : ''}
+    <div style="text-align:center"><button class="ghost" style="margin-top:8px" data-act="${open && (all || st.skip || lifting) ? 'guideHide' : 'guideSkip'}" data-g="${type}">${open && (all || st.skip || lifting) ? 'Hide' : 'Skip today'}</button></div></div>`;
+}
+function guideMark(type, key, ids) {
+  const w = S.workouts[key]; if (!w) return;
+  const st = w[type] = w[type] || {}; st.done = st.done || {}; ids.forEach(id => { st.done[id] = 1; }); delete st.skip;
 }
 
 /* Workout score (0–100): did you do the work, did you beat last time, how hard, how long. */
@@ -2486,6 +2605,227 @@ function suggToEntry(it) {
   const f = JSON.parse(JSON.stringify(it.c.food));
   f.amount = r1(num(f.amount) * it.units);
   return Object.assign(f, { id: uid(), meal: guessMeal() });
+}
+
+/* =========================================================
+   MEAL IDEAS: tap foods you like, get whole meals sized for what's left today.
+   Numbers come from the built-in USDA list (basic-foods.json) and your own logged foods.
+   ========================================================= */
+// [id, group, button label, short name, USDA name, unit, plural unit, grams per unit, step, min, usual, max]
+const MEAL_FOODS = [
+  ['chicken', 'meat', 'Chicken breast', 'chicken', 'Chicken breast, plain, roasted or grilled, no skin', 'oz', 'oz', 28.35, 1, 2, 5, 8],
+  ['thigh', 'meat', 'Chicken thigh', 'chicken thigh', 'Chicken, thigh, meat only, cooked, roasted', 'oz', 'oz', 28.35, 1, 2, 5, 8],
+  ['turkey', 'meat', 'Lean ground turkey', 'turkey', 'Turkey, ground, 93% lean, 7% fat, pan-broiled crumbles', 'oz', 'oz', 28.35, 1, 2, 5, 8],
+  ['beef', 'meat', 'Lean ground beef', 'beef', 'Beef, ground, 93% lean meat / 7% fat, crumbles, cooked', 'oz', 'oz', 28.35, 1, 2, 5, 8],
+  ['pork', 'meat', 'Pork tenderloin', 'pork', 'Pork, fresh, loin, tenderloin, cooked', 'oz', 'oz', 28.35, 1, 2, 5, 8],
+  ['shrimp', 'meat', 'Shrimp', 'shrimp', 'Crustaceans, shrimp, cooked', 'oz', 'oz', 28.35, 1, 3, 6, 8],
+  ['salmon', 'meat', 'Salmon', 'salmon', 'Fish, salmon, Atlantic, farmed, cooked', 'oz', 'oz', 28.35, 1, 3, 5, 8],
+  ['tuna', 'meat', 'Canned tuna', 'tuna', 'Fish, tuna, light, canned in water, drained solids', 'oz', 'oz', 28.35, 1, 3, 5, 8],
+  ['eggs', 'egg', 'Eggs', 'egg', 'Egg, whole, raw, fresh', 'egg', 'eggs', 50, 1, 1, 2, 4],
+  ['yogurt', 'dairy', 'Greek yogurt', 'Greek yogurt', 'Yogurt, Greek, plain, nonfat', 'cup', 'cups', 245, 0.25, 0.5, 1, 2],
+  ['cottage', 'dairy', 'Cottage cheese', 'cottage cheese', 'Cheese, cottage, lowfat, 1% milkfat', 'cup', 'cups', 226, 0.25, 0.5, 0.75, 1.5],
+  ['brown', 'grain', 'Brown rice', 'rice', 'Rice, brown, long-grain, cooked', 'cup', 'cups', 195, 0.25, 0.25, 0.75, 2],
+  ['white', 'grain', 'White rice', 'white rice', 'Rice, white, long-grain, cooked', 'cup', 'cups', 158, 0.25, 0.25, 0.75, 2],
+  ['quinoa', 'grain', 'Quinoa', 'quinoa', 'Quinoa, cooked', 'cup', 'cups', 185, 0.25, 0.25, 0.75, 2],
+  ['beans', 'bean', 'Black beans', 'black bean', 'Beans, black, mature seeds, cooked, boiled', 'cup', 'cups', 172, 0.25, 0.25, 0.5, 1.5],
+  ['pasta', 'pasta', 'Pasta', 'pasta', 'Pasta, cooked, without added salt', 'cup', 'cups', 140, 0.25, 0.5, 1, 2.5],
+  ['potato', 'potato', 'Potato', 'potato', 'Potatoes, baked, flesh and skin, without salt', 'medium', 'medium', 173, 0.5, 0.5, 1, 2],
+  ['sweet', 'potato', 'Sweet potato', 'sweet potato', 'Sweet potato, cooked, baked in skin, flesh, without salt', 'medium', 'medium', 114, 0.5, 0.5, 1, 3],
+  ['corn', 'wrap', 'Corn tortillas', 'corn tortilla', 'Tortillas, ready-to-bake or -fry, corn', 'tortilla', 'tortillas', 26, 1, 2, 3, 5],
+  ['bread', 'bread', 'Whole-wheat bread', 'whole-wheat toast', 'Bread, whole-wheat', 'slice', 'slices', 32, 1, 1, 2, 3],
+  ['oats', 'oats', 'Oats', 'oats', 'Oats', 'cup', 'cups', 80, 0.25, 0.25, 0.5, 1.25],
+  ['broccoli', 'veg', 'Broccoli', 'broccoli', 'Broccoli, cooked, boiled, drained, without salt', 'cup', 'cups', 156, 0.5, 0.5, 1, 2],
+  ['spinach', 'green', 'Spinach', 'spinach', 'Spinach, raw', 'cup', 'cups', 30, 1, 1, 2, 4],
+  ['romaine', 'green', 'Lettuce', 'lettuce', 'Lettuce, cos or romaine, raw', 'cup', 'cups', 47, 1, 1, 2, 4],
+  ['gbeans', 'veg', 'Green beans', 'green beans', 'Beans, snap, green, cooked, boiled', 'cup', 'cups', 125, 0.5, 0.5, 1, 2],
+  ['peppers', 'veg', 'Bell peppers', 'peppers', 'Peppers, sweet, red, raw', 'pepper', 'peppers', 119, 0.5, 0.5, 1, 2],
+  ['asparagus', 'veg', 'Asparagus', 'asparagus', 'Asparagus, cooked, boiled, drained', 'cup', 'cups', 180, 0.5, 0.5, 1, 2],
+  ['zucchini', 'veg', 'Zucchini', 'zucchini', 'Squash, summer, zucchini, cooked, boiled', 'cup', 'cups', 180, 0.5, 0.5, 1, 2],
+  ['cauli', 'veg', 'Cauliflower', 'cauliflower', 'Cauliflower, cooked, boiled, drained, without salt', 'cup', 'cups', 124, 0.5, 0.5, 1, 2],
+  ['carrots', 'veg', 'Carrots', 'carrots', 'Carrots, raw', 'carrot', 'carrots', 61, 1, 1, 2, 3],
+  ['tomato', 'veg', 'Tomatoes', 'tomato', 'Tomatoes, red, ripe, raw', 'tomato', 'tomatoes', 123, 0.5, 0.5, 1, 2],
+  ['strawb', 'fruit', 'Strawberries', 'strawberries', 'Strawberries, raw', 'cup', 'cups', 152, 0.25, 0.5, 1, 1.5],
+  ['blueb', 'fruit', 'Blueberries', 'blueberries', 'Blueberries, raw', 'cup', 'cups', 148, 0.25, 0.25, 0.5, 1],
+  ['banana', 'fruit', 'Banana', 'banana', 'Bananas, raw', 'banana', 'bananas', 118, 0.5, 0.5, 1, 1],
+  ['apple', 'fruit', 'Apple', 'apple', 'Apples, raw, with skin', 'apple', 'apples', 182, 0.5, 0.5, 1, 1],
+  ['avocado', 'extra', 'Avocado', 'avocado', 'Avocados, raw', 'avocado', 'avocados', 136, 0.25, 0.25, 0.25, 0.75],
+  ['cheese', 'extra', 'Cheddar cheese', 'cheese', 'Cheese, cheddar', 'oz', 'oz', 28.35, 0.5, 0.5, 0.5, 1.5],
+  ['salsa', 'extra', 'Salsa', 'salsa', 'Sauce, salsa, ready-to-serve', 'tbsp', 'tbsp', 16, 1, 1, 2, 4],
+  ['pb', 'nut', 'Peanut butter', 'peanut butter', 'Peanut butter, chunk style, without salt', 'tbsp', 'tbsp', 16, 0.5, 0.5, 1, 2],
+  ['almonds', 'nut', 'Almonds', 'almonds', 'Nuts, almonds', 'oz', 'oz', 28.35, 0.5, 0.5, 0.5, 1.5],
+];
+const MEAL_GROUPS = [
+  ['Protein', ['meat', 'egg', 'dairy']], ['Carbs', ['grain', 'bean', 'pasta', 'potato', 'wrap', 'bread', 'oats']],
+  ['Veggies', ['veg', 'green']], ['Fruit', ['fruit']], ['Extras', ['extra', 'nut']],
+];
+const FRAC = { 0: '', 25: '¼', 50: '½', 75: '¾' };
+const qty = (u) => { const w = Math.floor(u + 1e-6), f = FRAC[r0((u - w) * 100)]; return f == null ? String(r1(u)) : (w || !f ? String(w) : '') + f; };
+const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// Where one of your own foods fits in a meal: by name first, then by its numbers
+function ownGroup(name, slot) {
+  const n = String(name).toLowerCase();
+  if (/^eggs?\b/.test(n)) return 'egg';
+  if (/shake|powder|whey|yogurt|cottage|skyr/.test(n)) return 'dairy';
+  if (/banana|apple|berr|orange|grape|mango|peach|pear\b|melon|pineapple|kiwi/.test(n)) return 'fruit';
+  if (/\boat/.test(n)) return 'oats';
+  return { protein: 'meat', carb: 'ownCarb', veg: 'veg', fat: 'extra' }[slot] || 'main';
+}
+// Turn the picks into foods the planner can size: { group, short, food (with grams per unit), step, min, usual, max, per }
+function mealPicked() {
+  const out = [];
+  for (const [id, group, label, short, usda, unit, units, g, step, min, usual, max] of MEAL_FOODS) {
+    if (!S.mealPicks.includes(id)) continue;
+    const food = staplePer(usda); if (!food) continue;
+    food.amount = g; food.baseIdx = 0;
+    out.push({ id, group, label, short, food, unit, units, g, step, min, usual, max, per: entryTotals(food) });
+  }
+  for (const f of S.mealOwn) {
+    if (isBlankFood(f)) continue;
+    const food = stripEntry(f), per = entryTotals(food), slot = slotOf(per); if (per.cal < 5) continue;
+    out.push({ id: 'own:' + foodKey(f), own: true, group: ownGroup(f.name, slot), label: f.name, short: String(f.name).split(',')[0].slice(0, 32).trim(), food, step: 0.25, min: 0.5, usual: 1, max: 2, per });
+  }
+  return out;
+}
+function mealItemText(it) {
+  const f = it.f;
+  if (f.own) return `${amountLabel(Object.assign({}, f.food, { amount: num(f.food.amount) * it.u }))} ${f.short}`;
+  const unit = it.u > 1 ? f.units : f.unit;
+  if (f.id === 'eggs' || ['banana', 'apple', 'avocado', 'carrots', 'tomato', 'peppers'].includes(f.id)) return f.id === 'peppers' ? `${qty(it.u)} bell ${unit}` : `${qty(it.u)} ${unit}`;
+  if (f.id === 'corn') return `${qty(it.u)} corn ${unit}`;
+  return `${qty(it.u)} ${unit} ${f.id === 'beans' ? 'black beans' : f.id === 'bread' ? 'whole-wheat bread' : f.id === 'oats' ? 'dry oats' : f.short}`;
+}
+function mealTotals(items) { const t = zeroNuts(); for (const it of items) for (const n of NUTS) t[n.k] += it.f.per[n.k] * it.u; return t; }
+
+// Every sensible meal from the picks: [kind, when it fits best, name, foods]
+function mealCombos(P) {
+  const by = (...g) => P.filter(f => g.includes(f.group));
+  const meat = by('meat'), egg = by('egg')[0], veg = by('veg'), green = by('green'), leafy = veg.concat(green), extra = by('extra'), nut = by('nut'), fruit = by('fruit');
+  const out = [], add = (kind, when, name, ...foods) => out.push({ kind, when, name, foods: foods.filter(Boolean) });
+  const rot = (l, i) => l.length ? l[i % l.length] : null;
+  const and = (...l) => { l = l.filter(Boolean).map(f => f.short); return l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]; };
+  let n = 0;
+  meat.forEach((m, i) => {
+    const M = cap1(m.short);
+    by('grain', 'bean').forEach((c, j) => { const v = rot(leafy, i + j); add('bowl', 'LD', `${cap1(and(m, c, v))} bowl`, m, c, v); if (extra.length) add('bowl', 'LD', `${cap1(and(m, c, v))} bowl with ${rot(extra, i + j).short}`, m, c, v, rot(extra, i + j)); });
+    by('potato', 'ownCarb').forEach((c, j) => { const v = rot(veg.length ? veg : green, i + j + 1); add('plate', 'LD', `${M} with ${and(c, v)}`, m, c, v); });
+    by('pasta').forEach((c, j) => { const v = rot(leafy, i + j); add('pasta', 'LD', `${M} pasta${v ? ' with ' + v.short : ''}`, m, c, v); });
+    by('wrap').forEach((c, j) => { const b = by('bean')[0], x = rot(extra, i + j), v = rot(leafy, i + j); add('tacos', 'LD', `${M} tacos${x || b ? ' with ' + and(b && Object.assign({}, b, { short: 'black beans' }), x) : ''}`, m, c, b, x || v); });
+    by('bread').forEach((c, j) => { const v = rot(green.length ? green : veg, i + j); add('sandwich', 'L', `${M} sandwich${v ? ' with ' + v.short : ''}`, Object.assign({}, m), Object.assign({}, c, { min: 2 }), v, extra.find(x => x.id !== 'salsa')); });
+    if (egg) by('grain').forEach((c, j) => { const v = rot(leafy, i + j); add('skillet', 'BLD', `${M} and egg rice skillet`.replace('rice', c.id === 'quinoa' ? 'quinoa' : 'rice'), m, egg, c, v); });
+    if (green.length) { const g = rot(green, i), v = rot(veg, i), x = extra.find(e => e.id !== 'salsa'); add('salad', 'L', `${M} salad with ${and(g, v, x)}`, m, g, v, x); }
+    if (veg.length) { const v = rot(veg, i), v2 = rot(veg, i + 1); add('light', 'LD', `${M} and ${and(v, v2 !== v ? v2 : null)}`.replace(/ and (.*) and /, ', $1 and '), m, v, v2 !== v ? v2 : null); }
+  });
+  if (egg) {
+    const v = rot(leafy, 0), v2 = leafy.length > 1 ? leafy[1] : null, ch = extra.find(x => x.id === 'cheese');
+    add('scramble', 'B', `${v ? cap1(and(v, v2)) + ' ' : 'Plain '}egg scramble`, egg, v, v2, ch);
+    by('bread', 'potato').forEach((c, j) => { const w = rot(leafy, j); add('eggs', 'B', `Eggs with ${and(c, w)}`, egg, c, w); });
+    by('wrap').forEach(c => add('tacos', 'B', `Egg tacos${v ? ' with ' + v.short : ''}`, egg, c, v, extra[0]));
+    by('bean', 'grain').forEach((c, j) => add('eggs', 'BLD', `${cap1(and(c, Object.assign({}, egg, { short: 'egg' })))} bowl`, egg, c, rot(leafy, j), rot(extra, j)));
+  }
+  by('dairy').forEach((d, i) => {
+    const fr = rot(fruit, i), D = cap1(d.short);
+    if (fr) add('yogurt', 'BS', `${D} with ${fr.short}`, d, fr);
+    if (fr && nut.length) add('yogurt', 'BS', `${D} with ${and(fr, rot(nut, i))}`, d, fr, rot(nut, i));
+    by('oats').forEach(o => add('oats', 'B', `Overnight oats with ${and(d, fr)}`, o, d, fr));
+    if (!fr && nut.length) add('yogurt', 'BS', `${D} with ${rot(nut, i).short}`, d, rot(nut, i));
+  });
+  by('oats').forEach(o => { const fr = rot(fruit, n), x = rot(nut, n++); if (fr || x) add('oats', 'B', `Oatmeal with ${and(fr, x)}`, o, fr, x); if (egg) add('oats', 'B', `Oatmeal${fr ? ' with ' + fr.short : ''} and eggs`, o, fr, egg); });
+  nut.forEach((x, i) => { const fr = rot(fruit, i); if (fr) add('snack', 'S', `${cap1(fr.short)} with ${x.short}`, fr, x); });
+  if (nut.some(x => x.id === 'pb')) by('bread').forEach(b => add('toast', 'BS', `Peanut butter toast${fruit[0] ? ' with ' + fruit[0].short : ''}`, b, nut.find(x => x.id === 'pb'), fruit[0]));
+  by('main').forEach((m, i) => { const v = rot(leafy, i); add('main', 'LD', `${m.short}${v ? ' with ' + v.short : ''}`, m, v); });
+  const seen = new Set();
+  return out.filter(c => { const k = c.foods.map(f => f.id).sort().join('|'); if (c.foods.length < 2 || seen.has(k)) return false; seen.add(k); return true; });
+}
+// How big this meal should be: its share of what's left, saving room for the meals still to come
+function mealTarget(k, meal) {
+  const g = S.settings.goals, tot = dayTotals(k), left = Object.fromEntries(NUTS.map(n => [n.k, num(g[n.k]) - tot[n.k]]));
+  const main = MEALS.slice(0, 3), from = meal === 'Snacks' ? Math.max(0, main.indexOf(guessMeal())) : main.indexOf(meal);
+  const eaten = (m) => (S.foods[k] || []).some(e => e.meal === m);
+  const late = meal === 'Snacks' && guessMeal() === 'Snacks' && new Date().getHours() >= 21;
+  const ahead = main.filter((m, i) => m !== meal && i >= from && !eaten(m) && !late).concat(meal === 'Snacks' || eaten('Snacks') ? [] : ['Snacks']);
+  const share = MEAL_SHARE[meal] / (MEAL_SHARE[meal] + ahead.reduce((a, m) => a + MEAL_SHARE[m], 0));
+  const most = num(g.cal) * (meal === 'Snacks' ? 0.15 : 0.32);
+  return { left, cal: Math.min(left.cal, left.cal * share, most), protein: Math.max(0, Math.min(left.protein, left.protein * share, num(g.protein) * (meal === 'Snacks' ? 0.2 : 0.35))) };
+}
+function mealIdeas(k, meal) {
+  const T = mealTarget(k, meal), L = T.left, G = S.settings.goals;
+  if (L.cal < 100) return { T, meals: [], full: true };
+  const over = (v, l, g) => Math.max(0, v - Math.max(0, l)) / Math.max(1, g);
+  const loss = (items) => {
+    const t = mealTotals(items), dc = (t.cal - T.cal) / T.cal, dp = T.protein > 5 ? Math.max(0, T.protein - t.protein) / T.protein : 0;
+    return (dc > 0 ? 3 : 1.5) * dc * dc + 2 * dp * dp + 0.5 * Math.max(0, t.protein / Math.max(20, T.protein) - 1.25) ** 2 + (t.cal > L.cal ? 50 + dc : 0)
+      + 6 * over(t.fat, L.fat, num(G.fat)) + 6 * over(t.sodium, L.sodium, num(G.sodium)) + 4 * over(t.sugar, L.sugar, num(G.sugar))
+      + items.reduce((a, it) => a + 0.02 * ((it.u - it.f.usual) / it.f.usual) ** 2, 0);
+  };
+  const slot = meal === 'Snacks' ? 'S' : meal[0], list = [];
+  for (const c of mealCombos(mealPicked())) {
+    const items = c.foods.map(f => ({ f, u: f.usual }));
+    let best = loss(items);
+    for (let round = 0; round < 5; round++) {
+      const before = best;
+      for (const it of items) {
+        let bu = it.u;
+        for (let u = it.f.min; u <= it.f.max + 1e-6; u += it.f.step) { it.u = u; const l = loss(items); if (l < best - 1e-9) { best = l; bu = u; } }
+        it.u = bu;
+      }
+      if (before - best < 1e-6) break;
+    }
+    const t = mealTotals(items);
+    if (t.cal > L.cal) continue;
+    list.push({ kind: c.kind, name: c.name, items, score: best + (c.when.includes(slot) ? 0 : 0.3) });
+  }
+  // best first, but mix it up: a kind of meal or a main food already shown moves down the list
+  const meals = [], used = {};
+  while (list.length && meals.length < 12) {
+    const cost = (m) => m.score + 0.15 * (used[m.kind] || 0) + 0.08 * m.items.slice(0, 2).reduce((a, it) => a + (used[it.f.id] || 0), 0);
+    let bi = 0; list.forEach((m, i) => { if (cost(m) < cost(list[bi]) - 1e-9) bi = i; });
+    const m = list.splice(bi, 1)[0]; meals.push(m);
+    used[m.kind] = (used[m.kind] || 0) + 1; m.items.slice(0, 2).forEach(it => { used[it.f.id] = (used[it.f.id] || 0) + 1; });
+  }
+  return { T, meals };
+}
+const mealPill = (on, act, extra, label) => `<button class="pill ${on ? 'on' : ''}" aria-pressed="${!!on}" data-act="${act}" ${extra}>${esc(label)}</button>`;
+function openMealPicks() {
+  const n = S.mealPicks.length + S.mealOwn.length;
+  openSheet(`<div class="sheethead"><h2 style="margin:0">🍳 Meal ideas</h2><button class="ghost" data-act="closeSheet">Close</button></div>
+    <div class="muted" style="margin-bottom:10px">Tap the foods you like or have at home. The app remembers them.</div>
+    ${MEAL_GROUPS.map(([title, gs]) => `<div class="card"><h3>${title}</h3><div class="row wrap" style="margin-top:8px">${MEAL_FOODS.filter(f => gs.includes(f[1])).map(f => mealPill(S.mealPicks.includes(f[0]), 'mealPick', `data-id="${f[0]}"`, f[2])).join('')}</div></div>`).join('')}
+    <div class="card"><h3>Your own foods</h3><div class="muted small">From what you've logged and starred. Tap one to take it off.</div><div class="row wrap" style="margin-top:8px">${S.mealOwn.map((f, i) => mealPill(true, 'mealOwnDel', `data-i="${i}"`, f.name)).join('')}<button class="pill" data-act="mealOwnList">＋ Pick from my foods</button></div></div>
+    <div style="position:sticky;bottom:calc(-20px - var(--safe-bot));background:var(--bg);padding:8px 0 calc(20px + var(--safe-bot));margin-bottom:calc(-20px - var(--safe-bot))"><button class="primary big" data-act="mealShow" ${n > 1 ? '' : 'disabled style="opacity:.5"'}>${n > 1 ? 'Show me meals' : 'Tap 2 or more foods'}</button></div>`);
+}
+function ownChoices() { const seen = new Set(); return S.favorites.concat(S.recents).filter(f => { const k = foodKey(f); if (isBlankFood(f) || seen.has(k)) return false; seen.add(k); return true; }); }
+function openMealOwn() {
+  const l = ownChoices(), on = new Set(S.mealOwn.map(foodKey));
+  openSheet(`<div class="sheethead"><h2 style="margin:0">My foods</h2><button class="ghost" data-act="mealOpen">‹ Done</button></div>
+    ${l.length ? l.map((f, i) => `<div class="item" data-act="mealOwnTick" data-i="${i}"><div style="font-size:24px;width:32px">${on.has(foodKey(f)) ? '✅' : '⬜'}</div><div class="grow"><div class="name">${esc(f.name)}</div><div class="muted small">${esc(amountLabel(f))}${f.brand ? ' · ' + esc(f.brand) : ''}</div></div></div>`).join('') : '<div class="muted">Foods you log or star will show up here.</div>'}
+    <div class="spacer"></div><button class="primary big" data-act="mealOpen">Done</button>`);
+}
+async function openMealIdeas(fresh) {
+  try { await loadBasic(); } catch (e) { toast('Could not load the food list. Try again.'); return; }
+  const k = UI.date, M = UI.mi = UI.mi || {};
+  M.meal = M.meal || guessMeal();
+  if (fresh || !M.res) { M.res = mealIdeas(k, M.meal); M.page = 0; M.edit = -1; }
+  const { T, meals, full } = M.res, L = T.left, pages = Math.ceil(meals.length / 3);
+  let h = `<div class="sheethead"><h2 style="margin:0">Meals for you</h2><button class="ghost" data-act="mealOpen">‹ Foods</button></div>
+    <div class="row wrap" style="margin-bottom:10px">${MEALS.map(m => mealPill(M.meal === m, 'mealFor', `data-meal="${m}"`, m)).join('')}</div>
+    <div class="card"><div class="muted small">Left today</div><div><b style="font-size:20px">${r0(Math.max(0, L.cal))}</b> cal · <b style="font-size:20px">${r0(Math.max(0, L.protein))} g</b> protein</div>
+      ${!full && T.cal < L.cal - 60 ? `<div class="muted small">These aim for about ${r0(T.cal / 10) * 10} cal, to save room for the rest of the day.</div>` : ''}</div>`;
+  if (full) h += `<div class="card">${L.cal >= 0 ? 'You’re close to your calorie goal for today, so there isn’t room for another meal. Nice work. 👍' : 'You’ve reached your calorie goal for today.'}</div>`;
+  else if (!meals.length) h += `<div class="card">No good fit from these foods. Go back and tap a few more, like a protein, a carb and a veggie.</div>`;
+  meals.slice(M.page * 3, M.page * 3 + 3).forEach((m, j) => {
+    const i = M.page * 3 + j, t = mealTotals(m.items), ed = M.edit === i, lc = L.cal - t.cal, lp = L.protein - t.protein;
+    const high = [['fat', 'fat'], ['sugar', 'sugar'], ['sodium', 'sodium']].filter(([key]) => t[key] > Math.max(0, L[key]) + 0.5).map(x => x[1]);
+    h += `<div class="card mealCard"><h3 style="font-size:17px">${esc(m.name)}</h3>
+      ${ed ? m.items.map((it, x) => `<div class="row between" style="margin-top:8px"><div class="grow small">${esc(mealItemText(it))}${it.f.own ? '' : ` <span class="muted">(${r0(it.f.g * it.u)} g)</span>`}</div><button class="icon" data-act="mealStep" data-i="${i}" data-x="${x}" data-d="-1" aria-label="Less ${esc(it.f.short)}">−</button><button class="icon" data-act="mealStep" data-i="${i}" data-x="${x}" data-d="1" aria-label="More ${esc(it.f.short)}">＋</button></div>`).join('') : `<div class="small" style="margin:4px 0">${m.items.map(it => esc(mealItemText(it))).join(' · ')}</div>`}
+      <div style="margin-top:4px"><b>${r0(t.cal)}</b> cal · <b>${r0(t.protein)} g</b> protein</div><div class="muted small">${r0(t.carbs)} g carbs · ${r0(t.fat)} g fat · ${r0(t.fiber)} g fiber · ${r0(t.sodium)} mg sodium</div>
+      <div class="small ${lc < 0 ? 'bad' : 'good'}" style="margin-top:4px">${lc < 0 ? `▲ ${r0(-lc)} cal over your goal` : `✓ Fits. Leaves ${r0(lc)} cal${lp > 0.5 ? ` and ${r0(lp)} g protein to go` : ' and your protein is done'}`}</div>
+      ${high.length ? `<div class="small warn">⚠️ Puts you over today's ${high.join(' and ')} goal</div>` : ''}
+      <div class="row" style="margin-top:8px"><button class="primary" data-act="mealAdd" data-i="${i}">＋ Add to ${esc(M.meal)}</button><button data-act="mealEdit" data-i="${i}">${ed ? 'Done' : 'Change amounts'}</button></div></div>`;
+  });
+  if (pages > 1) h += `<button class="big" data-act="mealMore">↻ Show me others</button>`;
+  if (meals.length) h += `<div class="muted small" style="margin-top:10px">Meat, rice, pasta and beans are cooked amounts. Oil, butter and sauces aren't counted, so add those if you use them.</div>`;
+  const top = $('#sheet').scrollTop; openSheet(h); if (!fresh) $('#sheet').scrollTop = top;
 }
 
 /* =========================================================
@@ -2821,7 +3161,7 @@ function renderWeek() {
 /* =========================================================
    MORE (goals, split, backup, help)
    ========================================================= */
-const APP_VERSION = '2026-12-27 see-it-in-3d';
+const APP_VERSION = '2026-12-31 warm-ups-and-meals';
 function openSwapList() {
   const by = new Map();
   for (const list of Object.values(S.foods)) for (const e of list || []) {
@@ -3668,6 +4008,26 @@ const actions = {
     for (const it of window.__suggPlan.items) S.foods[k].push(suggToEntry(it));
     save(); closeSheet(); render(); toast('Added ' + window.__suggPlan.items.length + ' foods to ' + guessMeal());
   },
+  mealOpen: () => { UI.mi = null; openMealPicks(); },
+  mealPick: (el) => { const a = S.mealPicks, j = a.indexOf(el.dataset.id); if (j >= 0) a.splice(j, 1); else a.push(el.dataset.id); save(); const t = $('#sheet').scrollTop; openMealPicks(); $('#sheet').scrollTop = t; },
+  mealOwnList: () => openMealOwn(),
+  mealOwnTick: (el) => { const f = ownChoices()[+el.dataset.i]; if (!f) return; const j = S.mealOwn.findIndex(x => foodKey(x) === foodKey(f)); if (j >= 0) S.mealOwn.splice(j, 1); else S.mealOwn.push(stripEntry(f)); save(); const t = $('#sheet').scrollTop; openMealOwn(); $('#sheet').scrollTop = t; },
+  mealOwnDel: (el) => { S.mealOwn.splice(+el.dataset.i, 1); save(); const t = $('#sheet').scrollTop; openMealPicks(); $('#sheet').scrollTop = t; },
+  mealShow: () => { UI.mi = null; openMealIdeas(true); },
+  mealFor: (el) => { UI.mi = { meal: el.dataset.meal }; openMealIdeas(true); },
+  mealMore: () => { const M = UI.mi; M.page = (M.page + 1) % Math.ceil(M.res.meals.length / 3); M.edit = -1; openMealIdeas().then(() => { $('#sheet').scrollTop = 0; }); },
+  mealEdit: (el) => { const M = UI.mi, i = +el.dataset.i; M.edit = M.edit === i ? -1 : i; openMealIdeas(); },
+  mealStep: (el) => {
+    const it = UI.mi.res.meals[+el.dataset.i].items[+el.dataset.x], u = it.u + +el.dataset.d * it.f.step;
+    if (u >= Math.min(it.f.min, it.f.step) - 1e-6 && u <= it.f.max * 2) it.u = u;
+    openMealIdeas();
+  },
+  mealAdd: (el) => {
+    const M = UI.mi, m = M.res.meals[+el.dataset.i], k = UI.date; if (!m) return;
+    S.foods[k] = S.foods[k] || [];
+    for (const it of m.items) { const f = JSON.parse(JSON.stringify(it.f.food)); f.amount = r1(num(f.amount) * it.u); S.foods[k].push(Object.assign(f, { id: uid(), meal: M.meal })); }
+    const meal = M.meal; UI.mi = null; save(); closeSheet(); render(); toast('Added ' + m.items.length + ' foods to ' + meal);
+  },
   rateMeal: (el) => openRateMeal(el.dataset.meal),
   nutBreak: (el) => openSheet(nutBreakdown(el.dataset.k)),
   nutEdit: (el) => { const e = (S.foods[UI.date] || []).find(x => x.id === el.dataset.id); if (e) openConfirm(e, e.id); },
@@ -3808,6 +4168,16 @@ const actions = {
   slot: (el) => { UI.slot = +el.dataset.n; render(); window.scrollTo(0, 0); },
   hiitOpen: (el) => openHiit(el.dataset.r || '', el.dataset.v || ''),
   hiitStart: (el) => hiitStart(el.dataset.r, el.dataset.v),
+  guideStart: (el) => { const w = S.workouts[curWK()]; if (w) hiitStart('', '', el.dataset.g); },
+  guideTick: (el) => {
+    const w = S.workouts[curWK()], g = el.dataset.g, id = el.dataset.id; if (!w) return;
+    if (((w[g] || {}).done || {})[id]) delete w[g].done[id]; else guideMark(g, curWK(), [id]);
+    save(); render();
+  },
+  guideSkip: (el) => { const w = S.workouts[curWK()], g = el.dataset.g; if (!w) return; w[g] = Object.assign({}, w[g], { skip: true }); UI.guideOpen = Object.assign({}, UI.guideOpen, { [g]: false }); save(); render(); },
+  guideShow: (el) => { UI.guideOpen = Object.assign({}, UI.guideOpen, { [el.dataset.g]: true }); render(); },
+  guideHide: (el) => { UI.guideOpen = Object.assign({}, UI.guideOpen, { [el.dataset.g]: false }); render(); },
+  guideHow: (el) => { const m = GUIDE[el.dataset.g].moves[el.dataset.id]; openSheet(`<div class="sheethead"><h2 style="margin:0">${esc(m.n)}</h2><button class="ghost" data-act="closeSheet">Close</button></div><div class="muted">${esc(m.amt)}</div><div class="card" style="margin-top:10px">${esc(m.how)}</div><div class="muted small">Stop if anything hurts.</div>`); },
   hiitPause: () => {
     if (!T) return;
     if (T.paused) { T.paused = false; T.stepEnd = Date.now() + T.left; hiitAudio(); hiitWake(true); }
@@ -3816,7 +4186,8 @@ const actions = {
   },
   hiitSkip: (el) => {
     if (!T) return;
-    const d = +el.dataset.d, s = T.steps[T.i];
+    let d = +el.dataset.d; const s = T.steps[T.i];
+    if (d < 0 && (T.steps[T.i - 1] || {}).kind === 'set') d = T.i > 2 ? -3 : -1; // back past the "get into place" pause too
     if (d > 0 && s.kind !== 'ready') T.done += Math.max(0, s.sec - Math.ceil((T.paused ? T.left : T.stepEnd - Date.now()) / 1000));
     const j = T.i + d;
     if (j >= T.steps.length) { hiitFinish(true); return; }
@@ -4277,7 +4648,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
     if (!document.hidden && todayKey() !== lastToday) { if (UI.date === lastToday) UI.date = todayKey(); lastToday = todayKey(); render(); }
   });
 })();
-window.__bigoh = { MOVES_3D, has3d, get view3d() { return view3d; }, checkInDue, reviewPlan, morePlan, buildPlan, planTimeline, planRun, planRoles, goalSteps, predictRaces, vo2RaceSec, get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
+window.__bigoh = { MEAL_FOODS, staplePer, mealIdeas, mealTotals, mealTarget, loadBasic, exGroups, workoutGroups, guideMoves, guideSteps, WORKOUT_TEMPLATES, MOVES_3D, has3d, get view3d() { return view3d; }, checkInDue, reviewPlan, morePlan, buildPlan, planTimeline, planRun, planRoles, goalSteps, predictRaces, vo2RaceSec, get S() { return S; }, recipeFood, recipeBatchGrams, batchName, swapPlan, applySwap, gramsOf, basicSearch, get T() { return T; }, hiitSteps, hiitVariantFor, scheduledFor, LIFT_SPLIT, UI, targetFor, nextRoutines, readiness, offToFood, render, dayTotals, weekData, smartGoal, parseHealthText, evalWorkout, parseSuppList, planMeals, loadBasic, rateMeal, migrate, parseDur, rateRun, estKcal, ACTS, weekStart };
 </script>
 </body>
 </html>
